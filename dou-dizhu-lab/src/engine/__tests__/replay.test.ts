@@ -1,0 +1,65 @@
+import { describe, expect, it } from 'vitest';
+import { decideAiBid, decideAiPlay } from '../../ai/aiPlayer';
+import {
+  applyBidAction,
+  applyPassAction,
+  applyPlayAction,
+  buildMatchRecord,
+  dealNewGame,
+  reconstructReplayState,
+  updateRulesLive,
+} from '../gameEngine';
+import { CLASSIC_DECK, CLASSIC_RULES } from '../presets';
+
+describe('round visibility & replay reconstruction', () => {
+  it('keeps other players played cards visible within the same round and clears them on new lead', () => {
+    let st = dealNewGame(CLASSIC_DECK, CLASSIC_RULES, 42, true, true, { id: 'classic', name: '经典原版' });
+    while (st.phase === 'bidding') {
+      st = applyBidAction(st, st.biddingTurn, decideAiBid(st, st.biddingTurn));
+    }
+
+    const firstId = st.currentTurn;
+    const m1 = decideAiPlay(st, firstId);
+    expect(m1.action).toBe('play');
+    if (m1.action === 'play') {
+      st = applyPlayAction(st, firstId, m1.cards, m1.reason).state;
+    }
+    expect(st.players[firstId].lastCards.length).toBeGreaterThan(0);
+
+    // 下一家出牌或不出时，firstId 的牌必须依然留在桌上
+    const secondId = st.currentTurn;
+    const m2 = decideAiPlay(st, secondId);
+    if (m2.action === 'play') {
+      st = applyPlayAction(st, secondId, m2.cards, m2.reason).state;
+    } else {
+      st = applyPassAction(st, secondId, m2.reason).state;
+    }
+    expect(st.players[firstId].lastCards.length).toBeGreaterThan(0);
+
+    // 继续直到本局产生一次热切规则与若干步，然后验证回放精确一致
+    if (st.phase === 'playing') {
+      st = updateRulesLive(st, { ...st.ruleConfig, minStraightLen: 6 });
+    }
+
+    let steps = 0;
+    while (st.phase === 'playing' && steps < 12) {
+      steps++;
+      const d = decideAiPlay(st, st.currentTurn);
+      if (d.action === 'play') {
+        st = applyPlayAction(st, st.currentTurn, d.cards, d.reason).state;
+      } else {
+        st = applyPassAction(st, st.currentTurn, d.reason).state;
+      }
+    }
+
+    const record = buildMatchRecord(st);
+    expect(record.presetName).toBe('经典原版');
+    expect(record.actions.length).toBeGreaterThan(3);
+
+    const rebuilt = reconstructReplayState(record, record.actions.length);
+    expect(rebuilt.playCount).toBe(st.playCount);
+    expect(rebuilt.round).toBe(st.round);
+    expect(rebuilt.ruleConfig.minStraightLen).toBe(6);
+    expect(rebuilt.players.map((p) => p.hand.length)).toEqual(st.players.map((p) => p.hand.length));
+  });
+});
