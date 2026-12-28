@@ -32,8 +32,14 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Accept preinstalled Android SDK licenses
+        run: |
+          if [ -d "$ANDROID_HOME" ]; then
+            echo "Using preinstalled ANDROID_HOME=$ANDROID_HOME"
+          else
+            echo "ANDROID_HOME=/usr/local/lib/android/sdk" >> $GITHUB_ENV
+          fi
+          yes | "${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
 
       - name: Install dependencies & build web bundle
         working-directory: dou-dizhu-lab

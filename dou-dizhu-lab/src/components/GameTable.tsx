@@ -23,6 +23,7 @@ import {
   Undo2,
   Volume2,
   VolumeX,
+  Wifi,
   ArrowUpDown,
   X,
 } from 'lucide-react';
@@ -55,6 +56,8 @@ interface GameTableProps {
   muted: boolean;
   revealHands: boolean;
   sortMode: 'rank' | 'suit';
+  localSeat?: number;
+  multiplayerRoomCode?: string | null;
   replayControl?: ReplayControlProps | null;
   onCycleTheme: () => void;
   onCycleMusic: () => void;
@@ -63,6 +66,7 @@ interface GameTableProps {
   onToggleSort: () => void;
   onOpenDrawer: () => void;
   onOpenReplayList: () => void;
+  onOpenMultiplayer: () => void;
   onOpenSetup: () => void;
   onRedeal: () => void;
   onUndo: () => void;
@@ -85,6 +89,8 @@ export const GameTable: React.FC<GameTableProps> = ({
   muted,
   revealHands,
   sortMode,
+  localSeat = 0,
+  multiplayerRoomCode = null,
   replayControl = null,
   onCycleTheme,
   onCycleMusic,
@@ -93,6 +99,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   onToggleSort,
   onOpenDrawer,
   onOpenReplayList,
+  onOpenMultiplayer,
   onOpenSetup,
   onRedeal,
   onUndo,
@@ -132,9 +139,12 @@ export const GameTable: React.FC<GameTableProps> = ({
     }
   };
 
-  const human = state.players[0];
-  const rightAi = state.players[1];
-  const leftAi = state.players[2];
+  const humanSeat = localSeat;
+  const rightSeat = (localSeat + 1) % 3;
+  const leftSeat = (localSeat + 2) % 3;
+  const human = state.players[humanSeat];
+  const rightAi = state.players[rightSeat];
+  const leftAi = state.players[leftSeat];
 
   const sortedHumanHand = useMemo(
     () => (sortMode === 'rank' ? sortCardsByRank(human.hand) : sortCardsBySuit(human.hand)),
@@ -188,16 +198,16 @@ export const GameTable: React.FC<GameTableProps> = ({
   );
 
   const preview = useMemo(() => {
-    if (state.phase !== 'playing' || state.currentTurn !== 0) return null;
-    return previewPatternLabel(selectedCards, state.ruleConfig, state.lastPlay, 0, human.hand.length, human.bombsUsed);
-  }, [selectedCards, state, human.hand.length, human.bombsUsed]);
+    if (state.phase !== 'playing' || state.currentTurn !== humanSeat) return null;
+    return previewPatternLabel(selectedCards, state.ruleConfig, state.lastPlay, humanSeat, human.hand.length, human.bombsUsed);
+  }, [selectedCards, state, humanSeat, human.hand.length, human.bombsUsed]);
 
-  const isMyBidTurn = state.phase === 'bidding' && state.biddingTurn === 0;
-  const isMyPlayTurn = state.phase === 'playing' && state.currentTurn === 0;
-  const canPass = isMyPlayTurn && state.lastPlay !== null && state.lastPlay.playerId !== 0;
+  const isMyBidTurn = state.phase === 'bidding' && state.biddingTurn === humanSeat;
+  const isMyPlayTurn = state.phase === 'playing' && state.currentTurn === humanSeat;
+  const canPass = isMyPlayTurn && state.lastPlay !== null && state.lastPlay.playerId !== humanSeat;
 
   const handleHint = () => {
-    const hints = getSortedHints(state, 0);
+    const hints = getSortedHints(state, humanSeat);
     if (hints.length === 0) {
       if (canPass) onPass();
       return;
@@ -485,6 +495,20 @@ export const GameTable: React.FC<GameTableProps> = ({
 
         {/* 右侧控制按钮 */}
         <div style={{ display: 'flex', alignItems: 'center', gap: isCompact ? 4 : 5, pointerEvents: 'auto', flexShrink: 0, marginLeft: isCompact ? 4 : 8 }}>
+          <button
+            className="btn-glass"
+            style={{
+              padding: isCompact ? '4px 7px' : '6px 10px',
+              fontSize: isCompact ? 11 : 12,
+              borderColor: multiplayerRoomCode ? 'var(--accent-border)' : undefined,
+              color: multiplayerRoomCode ? 'var(--accent)' : undefined,
+            }}
+            onClick={onOpenMultiplayer}
+            title="4 位房间码联机（含 AI 补位）"
+          >
+            <Wifi size={13} />
+            {!isCompact && <span>{multiplayerRoomCode ? `房 ${multiplayerRoomCode}` : '联机'}</span>}
+          </button>
           <button
             className="btn-glass"
             style={{
@@ -1086,7 +1110,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                 </button>
               </div>
               <div style={{ padding: '10px 11px 10px' }}>
-                <DiscardMatrixView state={state} revealHands={revealHands} layout="horizontal" />
+                <DiscardMatrixView state={state} revealHands={revealHands} layout="horizontal" localSeat={localSeat} />
               </div>
             </motion.div>
           </div>

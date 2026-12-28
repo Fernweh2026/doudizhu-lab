@@ -7,6 +7,7 @@ interface DiscardMatrixViewProps {
   state: GameState;
   revealHands: boolean;
   layout?: 'vertical' | 'horizontal';
+  localSeat?: number;
 }
 
 /**
@@ -18,13 +19,14 @@ export const DiscardMatrixView: React.FC<DiscardMatrixViewProps> = ({
   state,
   revealHands,
   layout = 'vertical',
+  localSeat = 0,
 }) => {
   const activeSuits = SUIT_ORDER.slice(0, state.deckConfig.suitCount);
 
   const statusMap = useMemo(() => {
     const map = new Map<string, 'played' | 'mine' | 'other' | 'bottom'>();
     state.allCards.forEach((c) => map.set(c.id, 'other'));
-    state.players[0].hand.forEach((c) => map.set(c.id, 'mine'));
+    (state.players[localSeat]?.hand ?? []).forEach((c) => map.set(c.id, 'mine'));
     state.bottomCards.forEach((c) => {
       if (state.landlordId === null) map.set(c.id, 'bottom');
     });
@@ -34,7 +36,7 @@ export const DiscardMatrixView: React.FC<DiscardMatrixViewProps> = ({
       }
     });
     return map;
-  }, [state]);
+  }, [state, localSeat]);
 
   const rankSummary = useMemo(() => {
     const arr = state.rankDefs.slice().reverse();
