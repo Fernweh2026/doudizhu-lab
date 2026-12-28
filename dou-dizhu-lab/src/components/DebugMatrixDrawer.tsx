@@ -549,31 +549,21 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
         </div>
       </div>
 
-      {/* 三张 & 飞机 */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
-        <div>
-          <div style={{ fontSize: 10, color: 'var(--text-dim)', marginBottom: 4 }}>三张带牌限制</div>
-          <select
-            className="lab-select"
-            value={ruleConfig.tripleMode}
-            onChange={(e) => patchRule({ tripleMode: e.target.value as TripleMode })}
-          >
-            <option value="free-or-pair">可不带 / 可带对（禁带单）</option>
-            <option value="pair-only">必须带对子（禁不带/带单）</option>
-            <option value="free-or-single-or-pair">原版（不带 / 带单 / 带对）</option>
-          </select>
+      {/* 三张 & 飞机（统一跟随三张带牌规则） */}
+      <div>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+          <span style={{ fontSize: 10, color: 'var(--text-dim)' }}>三张与飞机带牌限制</span>
+          <span style={{ fontSize: 9.5, color: 'var(--accent)', opacity: 0.85 }}>飞机始终跟随三张规则</span>
         </div>
-        <div>
-          <div style={{ fontSize: 10, color: 'var(--text-dim)', marginBottom: 4 }}>飞机带牌规则</div>
-          <select
-            className="lab-select"
-            value={ruleConfig.airplaneMode}
-            onChange={(e) => patchRule({ airplaneMode: e.target.value as 'follow-triple' | 'original' })}
-          >
-            <option value="follow-triple">跟随三张限制</option>
-            <option value="original">保留原版飞机</option>
-          </select>
-        </div>
+        <select
+          className="lab-select"
+          value={ruleConfig.tripleMode}
+          onChange={(e) => patchRule({ tripleMode: e.target.value as TripleMode })}
+        >
+          <option value="free-or-pair">可不带 / 可带对（禁带单）</option>
+          <option value="pair-only">必须带对子（禁不带 / 带单）</option>
+          <option value="free-or-single-or-pair">原版（不带 / 带单 / 带对）</option>
+        </select>
       </div>
 
       {/* 四张 & 五花 */}

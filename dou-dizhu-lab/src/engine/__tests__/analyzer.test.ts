@@ -93,4 +93,30 @@ describe('pattern analyzer & joker boundaries', () => {
     expect(validatePlay(triRocket.cards, five3, altRules).valid).toBe(true);
     expect(validatePlay(five3.cards, triRocket, altRules).valid).toBe(false);
   });
+
+  it('airplane attachment rules always follow tripleMode', () => {
+    const planeBare = [
+      c('a5', '5', 2), c('b5', '5', 2), c('c5', '5', 2),
+      c('a6', '6', 3), c('b6', '6', 3), c('c6', '6', 3),
+    ];
+    const planeSingle = [...planeBare, c('a3', '3', 0), c('a4', '4', 1)];
+    const planePair = [...planeBare, c('a3', '3', 0), c('b3', '3', 0), c('a4', '4', 1), c('b4', '4', 1)];
+
+    // 原版：不带 / 带单 / 带对均允许
+    expect(analyzePatterns(planeBare, CLASSIC_RULES).some((p) => p.type === 'airplane')).toBe(true);
+    expect(analyzePatterns(planeSingle, CLASSIC_RULES).some((p) => p.type === 'airplane_single')).toBe(true);
+    expect(analyzePatterns(planePair, CLASSIC_RULES).some((p) => p.type === 'airplane_pair')).toBe(true);
+
+    // free-or-pair：禁带单，允许不带与带对
+    const fop = { ...CLASSIC_RULES, tripleMode: 'free-or-pair' as const };
+    expect(analyzePatterns(planeBare, fop).some((p) => p.type === 'airplane')).toBe(true);
+    expect(analyzePatterns(planeSingle, fop).some((p) => p.type === 'airplane_single')).toBe(false);
+    expect(analyzePatterns(planePair, fop).some((p) => p.type === 'airplane_pair')).toBe(true);
+
+    // pair-only：仅允许带对，禁止不带与带单
+    const po = { ...CLASSIC_RULES, tripleMode: 'pair-only' as const };
+    expect(analyzePatterns(planeBare, po).some((p) => p.type === 'airplane')).toBe(false);
+    expect(analyzePatterns(planeSingle, po).some((p) => p.type === 'airplane_single')).toBe(false);
+    expect(analyzePatterns(planePair, po).some((p) => p.type === 'airplane_pair')).toBe(true);
+  });
 });

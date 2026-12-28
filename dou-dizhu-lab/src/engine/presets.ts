@@ -26,7 +26,6 @@ export const CLASSIC_RULES: RuleConfig = {
   minPairSeqLen: 3,
   minTripleSeqLen: 2,
   tripleMode: 'free-or-single-or-pair',
-  airplaneMode: 'original',
   fourAsBomb: true,
   fourAttachMode: 'two-singles-or-two-pairs',
   fourAttachAllowJokers: true,
@@ -55,7 +54,6 @@ export const STAGE1_RULES: RuleConfig = {
   minPairSeqLen: 4,
   minTripleSeqLen: 2,
   tripleMode: 'free-or-pair',
-  airplaneMode: 'follow-triple',
   fourAsBomb: false,
   fourAttachMode: 'two-singles-or-two-pairs',
   fourAttachAllowJokers: true,
@@ -97,7 +95,6 @@ export const LAB_PRESETS: LabPreset[] = [
       minPairSeqLen: 3,
       minTripleSeqLen: 2,
       tripleMode: 'free-or-single-or-pair',
-      airplaneMode: 'original',
       fourAsBomb: true,
       fourAttachMode: 'two-singles-or-two-pairs',
       fourAttachAllowJokers: true,
@@ -130,7 +127,6 @@ export const LAB_PRESETS: LabPreset[] = [
       minPairSeqLen: 3,
       minTripleSeqLen: 2,
       tripleMode: 'free-or-single-or-pair',
-      airplaneMode: 'original',
       fourAsBomb: true,
       fourAttachMode: 'two-singles-or-two-pairs',
       fourAttachAllowJokers: true,
@@ -163,7 +159,6 @@ export const LAB_PRESETS: LabPreset[] = [
       minPairSeqLen: 4,
       minTripleSeqLen: 2,
       tripleMode: 'free-or-single-or-pair',
-      airplaneMode: 'original',
       fourAsBomb: false,
       fourAttachMode: 'two-singles-or-two-pairs',
       fourAttachAllowJokers: true,
@@ -196,7 +191,6 @@ export const LAB_PRESETS: LabPreset[] = [
       minPairSeqLen: 3,
       minTripleSeqLen: 2,
       tripleMode: 'free-or-pair',
-      airplaneMode: 'original',
       fourAsBomb: false,
       fourAttachMode: 'two-singles-or-two-pairs',
       fourAttachAllowJokers: true,
@@ -214,8 +208,7 @@ export const RULE_LABELS: Partial<Record<keyof RuleConfig, string>> = {
   minStraightLen: '顺子起算',
   minPairSeqLen: '连对起算',
   minTripleSeqLen: '飞机起连',
-  tripleMode: '三张带牌',
-  airplaneMode: '飞机带牌',
+  tripleMode: '三张与飞机带牌',
   fourAsBomb: '四张算炸',
   fourAttachMode: '四张带法',
   fourAttachAllowJokers: '四带允许王',
@@ -246,7 +239,6 @@ function formatRuleValue(key: keyof RuleConfig, value: unknown): string {
     if (value === 'free-or-pair') return '可不带/可带对(禁带单)';
     return '必须带对子';
   }
-  if (key === 'airplaneMode') return value === 'follow-triple' ? '跟随三张' : '原版';
   if (key === 'fourAttachMode') {
     const map: Record<string, string> = {
       none: '禁四带',

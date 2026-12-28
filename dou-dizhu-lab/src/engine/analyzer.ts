@@ -386,10 +386,9 @@ export function analyzePatterns(rawCards: Card[], rules: RuleConfig): HandPatter
     }
   }
 
-  // ---------- 9. 飞机（不带 / 带单 / 带对） ----------
-  const airplaneAllowsBare = rules.airplaneMode === 'original' || rules.tripleMode !== 'pair-only';
-  const airplaneAllowsSingle =
-    rules.airplaneMode === 'original' || rules.tripleMode === 'free-or-single-or-pair';
+  // ---------- 9. 飞机（不带 / 带单 / 带对，永远跟随三张带牌规则） ----------
+  const airplaneAllowsBare = rules.tripleMode !== 'pair-only';
+  const airplaneAllowsSingle = rules.tripleMode === 'free-or-single-or-pair';
   const airplaneAllowsPair = true;
 
   const eligibleTripleOrders = orders.filter((o) => {

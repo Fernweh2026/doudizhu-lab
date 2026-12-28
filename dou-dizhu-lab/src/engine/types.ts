@@ -24,8 +24,6 @@ export type TripleMode =
   | 'free-or-pair'           // 阶段1推荐：禁三带一，可纯出或带对
   | 'pair-only';             // 最严：三张必须带对子
 
-export type AirplaneMode = 'follow-triple' | 'original';
-
 export type FourAttachMode =
   | 'none'                          // 禁止四带牌
   | 'two-singles-or-two-pairs'      // 4+2单 或 4+2对
@@ -63,7 +61,6 @@ export interface RuleConfig {
   minTripleSeqLen: 2 | 3;
 
   tripleMode: TripleMode;
-  airplaneMode: AirplaneMode;
 
   fourAsBomb: boolean;
   fourAttachMode: FourAttachMode;
