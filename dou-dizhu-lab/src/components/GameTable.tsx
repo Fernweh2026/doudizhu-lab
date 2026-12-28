@@ -49,7 +49,7 @@ export interface ReplayControlProps {
   onExit: () => void;
 }
 
-interface GameTableProps {
+export interface GameTableProps {
   state: GameState;
   theme: ThemeId;
   musicStyle: MusicStyle;
@@ -58,7 +58,10 @@ interface GameTableProps {
   sortMode: 'rank' | 'suit';
   localSeat?: number;
   multiplayerRoomCode?: string | null;
+  isMultiplayer?: boolean;
+  isNativeApp?: boolean;
   replayControl?: ReplayControlProps | null;
+  onTrackerOpenRef?: React.MutableRefObject<((open: boolean) => void) | null>;
   onCycleTheme: () => void;
   onCycleMusic: () => void;
   onToggleMute: () => void;
@@ -91,7 +94,10 @@ export const GameTable: React.FC<GameTableProps> = ({
   sortMode,
   localSeat = 0,
   multiplayerRoomCode = null,
+  isMultiplayer = false,
+  isNativeApp = false,
   replayControl = null,
+  onTrackerOpenRef,
   onCycleTheme,
   onCycleMusic,
   onToggleMute,
@@ -113,6 +119,18 @@ export const GameTable: React.FC<GameTableProps> = ({
   const [shakeKey, setShakeKey] = useState(0);
   const [toastBanner, setToastBanner] = useState<GameState['lastBanner']>(null);
   const [trackerOpen, setTrackerOpen] = useState(false);
+
+  useEffect(() => {
+    if (onTrackerOpenRef) {
+      onTrackerOpenRef.current = (open: boolean) => setTrackerOpen(open);
+    }
+    return () => {
+      if (onTrackerOpenRef) onTrackerOpenRef.current = null;
+    };
+  }, [onTrackerOpenRef]);
+
+  // 联机模式下强制禁止查看所有人手牌，但记牌器仍允许私自打开
+  const effectiveReveal = isMultiplayer ? false : revealHands;
   const [viewport, setViewport] = useState(() => ({
     w: typeof window !== 'undefined' ? window.innerWidth : 1280,
     h: typeof window !== 'undefined' ? window.innerHeight : 760,
@@ -297,7 +315,7 @@ export const GameTable: React.FC<GameTableProps> = ({
         </div>
 
         {/* 手牌背叠 / 明牌（紧凑双排叠放，28张也不往下挤压） */}
-        {revealHands && state.phase !== 'dealing' && state.phase !== 'setup' ? (
+        {effectiveReveal && state.phase !== 'dealing' && state.phase !== 'setup' ? (
           (() => {
             const revealed = sortCardsByRank(player.hand);
             const rowSize = 14;
@@ -406,7 +424,7 @@ export const GameTable: React.FC<GameTableProps> = ({
           </AnimatePresence>
         </div>
 
-        {revealHands && player.lastReason && (
+        {effectiveReveal && player.lastReason && (
           <div
             style={{
               fontSize: 10,
@@ -534,11 +552,13 @@ export const GameTable: React.FC<GameTableProps> = ({
             <LayoutGrid size={13} />
             {!isCompact && <span>记牌器</span>}
           </button>
-          <button className="btn-glass" style={{ padding: isCompact ? '4px 7px' : '6px 10px', fontSize: isCompact ? 11 : 12 }} onClick={onToggleReveal} title="明牌透视调试">
-            {revealHands ? <EyeOff size={13} /> : <Eye size={13} />}
-            {!isCompact && <span>{revealHands ? '隐藏' : '明牌'}</span>}
-          </button>
-          <button className="btn-glass" style={{ padding: isCompact ? '4px 7px' : '6px 10px', fontSize: isCompact ? 11 : 12 }} disabled={state.history.length === 0} onClick={onUndo} title="悔牌/回退上一手">
+          {!isMultiplayer && (
+            <button className="btn-glass" style={{ padding: isCompact ? '4px 7px' : '6px 10px', fontSize: isCompact ? 11 : 12 }} onClick={onToggleReveal} title="明牌透视调试">
+              {revealHands ? <EyeOff size={13} /> : <Eye size={13} />}
+              {!isCompact && <span>{revealHands ? '隐藏' : '明牌'}</span>}
+            </button>
+          )}
+          <button className="btn-glass" style={{ padding: isCompact ? '4px 7px' : '6px 10px', fontSize: isCompact ? 11 : 12 }} disabled={state.history.length === 0 || isMultiplayer} onClick={onUndo} title="悔牌/回退上一手">
             <Undo2 size={13} />
           </button>
           <button className="btn-glass" style={{ padding: isCompact ? '4px 7px' : '6px 10px', fontSize: isCompact ? 11 : 12 }} onClick={onCycleTheme} title={`切换桌布主题（当前：${THEME_NAMES[theme]}）`}>
@@ -562,20 +582,22 @@ export const GameTable: React.FC<GameTableProps> = ({
           <button className="btn-glass" style={{ padding: isCompact ? '4px 7px' : '6px 10px', fontSize: isCompact ? 11 : 12 }} onClick={onToggleMute} title="音效静音开关">
             {muted ? <VolumeX size={13} /> : <Volume2 size={13} />}
           </button>
-          <button
-            className="btn-glass"
-            style={{
-              padding: isCompact ? '4px 7px' : '6px 10px',
-              fontSize: isCompact ? 11 : 12,
-              borderColor: isFullscreen ? 'var(--accent-border)' : undefined,
-              color: isFullscreen ? 'var(--accent)' : undefined,
-            }}
-            onClick={toggleFullscreen}
-            title={isFullscreen ? '退出全屏' : '全屏游玩（隐藏手机浏览器地址栏）'}
-          >
-            {isFullscreen ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
-            {isCompact && <span>{isFullscreen ? '退出' : '全屏'}</span>}
-          </button>
+          {!isNativeApp && (
+            <button
+              className="btn-glass"
+              style={{
+                padding: isCompact ? '4px 7px' : '6px 10px',
+                fontSize: isCompact ? 11 : 12,
+                borderColor: isFullscreen ? 'var(--accent-border)' : undefined,
+                color: isFullscreen ? 'var(--accent)' : undefined,
+              }}
+              onClick={toggleFullscreen}
+              title={isFullscreen ? '退出全屏' : '全屏游玩（隐藏手机浏览器地址栏）'}
+            >
+              {isFullscreen ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+              {isCompact && <span>{isFullscreen ? '退出' : '全屏'}</span>}
+            </button>
+          )}
           <button className="btn-primary" style={{ padding: isCompact ? '4px 10px' : '6px 14px', fontSize: isCompact ? 11 : 12 }} onClick={onOpenDrawer}>
             <SlidersHorizontal size={12} /> {isCompact ? '规则' : '规则面板'}
           </button>
@@ -1112,7 +1134,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                 </button>
               </div>
               <div style={{ padding: '10px 11px 10px' }}>
-                <DiscardMatrixView state={state} revealHands={revealHands} layout="horizontal" localSeat={localSeat} />
+                <DiscardMatrixView state={state} revealHands={effectiveReveal} layout="horizontal" localSeat={localSeat} />
               </div>
             </motion.div>
           </div>

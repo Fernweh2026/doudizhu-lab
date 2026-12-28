@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { SUIT_META, SUIT_ORDER } from '../engine/deck';
 import { GameState } from '../engine/types';
 import { SuitGlyph } from './SuitGlyph';
@@ -22,6 +22,7 @@ export const DiscardMatrixView: React.FC<DiscardMatrixViewProps> = ({
   localSeat = 0,
 }) => {
   const activeSuits = SUIT_ORDER.slice(0, state.deckConfig.suitCount);
+  const [inspectedRankId, setInspectedRankId] = useState<string | null>(null);
 
   const statusMap = useMemo(() => {
     const map = new Map<string, 'played' | 'mine' | 'other' | 'bottom'>();
@@ -61,28 +62,40 @@ export const DiscardMatrixView: React.FC<DiscardMatrixViewProps> = ({
             alignItems: 'stretch',
           }}
         >
-          {rankSummary.map(({ rank, cards, remaining }) => (
-            <div
-              key={rank.id}
-              style={{
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 4,
-                padding: '6px 4px 6px',
-                borderRadius: 9,
-                background: remaining === 0 ? 'rgba(255,255,255,0.025)' : 'rgba(255,255,255,0.06)',
-                border: `1px solid ${
-                  remaining >= 4
-                    ? 'rgba(243,183,120,0.42)'
-                    : rank.isExtraFace
-                    ? 'rgba(216,183,116,0.28)'
-                    : 'rgba(255,255,255,0.08)'
-                }`,
-              }}
-              title={`${rank.label}：外面剩 ${remaining} 张`}
-            >
+          {rankSummary.map(({ rank, cards, remaining }) => {
+            const isInspected = inspectedRankId === rank.id;
+            return (
+              <button
+                type="button"
+                key={rank.id}
+                onClick={() => setInspectedRankId((cur) => (cur === rank.id ? null : rank.id))}
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 4,
+                  padding: '6px 4px 6px',
+                  borderRadius: 9,
+                  cursor: 'pointer',
+                  font: 'inherit',
+                  background: isInspected
+                    ? 'rgba(216,183,116,0.18)'
+                    : remaining === 0
+                    ? 'rgba(255,255,255,0.025)'
+                    : 'rgba(255,255,255,0.06)',
+                  border: `1px solid ${
+                    isInspected
+                      ? 'var(--accent-border)'
+                      : remaining >= 4
+                      ? 'rgba(243,183,120,0.42)'
+                      : rank.isExtraFace
+                      ? 'rgba(216,183,116,0.28)'
+                      : 'rgba(255,255,255,0.08)'
+                  }`,
+                }}
+                title={`${rank.label}：外面剩 ${remaining} 张（点击查看各花色）`}
+              >
               {/* 点数 */}
               <div
                 style={{
@@ -144,9 +157,62 @@ export const DiscardMatrixView: React.FC<DiscardMatrixViewProps> = ({
                   );
                 })}
               </div>
-            </div>
-          ))}
+            </button>
+            );
+          })}
         </div>
+
+        {/* 触屏友好：点击任意点数格即刻展开该点数的各花色状态 */}
+        {inspectedRankId && (() => {
+          const item = rankSummary.find((r) => r.rank.id === inspectedRankId);
+          if (!item) return null;
+          return (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: 6,
+                padding: '5px 8px',
+                borderRadius: 8,
+                background: 'rgba(255,255,255,0.06)',
+                border: '1px solid rgba(255,255,255,0.1)',
+                fontSize: 10.5,
+              }}
+            >
+              <strong style={{ color: 'var(--accent)' }}>{item.rank.label} 详情：</strong>
+              {item.cards.map((c) => {
+                const st = statusMap.get(c.id);
+                const stateText = st === 'played' ? '已出' : st === 'mine' ? '手牌' : '未现';
+                return (
+                  <span
+                    key={c.id}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 3,
+                      padding: '1px 6px',
+                      borderRadius: 5,
+                      background:
+                        st === 'mine'
+                          ? 'var(--accent-soft)'
+                          : st === 'played'
+                          ? 'rgba(255,255,255,0.03)'
+                          : 'rgba(255,255,255,0.12)',
+                      color: st === 'played' ? 'var(--text-dim)' : st === 'mine' ? 'var(--accent)' : 'var(--text-main)',
+                      textDecoration: st === 'played' ? 'line-through' : undefined,
+                    }}
+                  >
+                    <span style={{ background: '#faf7f1', borderRadius: 3, padding: 1, display: 'inline-flex' }}>
+                      <SuitGlyph suit={c.suit} jokerKind={c.jokerKind} size={11} />
+                    </span>
+                    <span>{stateText}</span>
+                  </span>
+                );
+              })}
+            </div>
+          );
+        })()}
 
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, fontSize: 10, color: 'var(--text-dim)', padding: '0 2px', flexWrap: 'wrap' }}>
           <div style={{ display: 'flex', gap: 10 }}>

@@ -1,12 +1,12 @@
 import React, { useMemo, useState } from 'react';
-import { Folder, HardDrive, Play, RefreshCw, Save, Trash2, X } from 'lucide-react';
+import { Check, Copy, Folder, HardDrive, Play, RefreshCw, Save, Trash2, X } from 'lucide-react';
 import { MatchRecord } from '../engine/types';
 import { formatBytes } from '../utils/matchStore';
 
 interface ReplayModalProps {
   records: MatchRecord[];
   totalBytes: number;
-  storage: 'disk' | 'local';
+  storage: 'disk' | 'indexeddb' | 'local';
   loading: boolean;
   canSaveCurrent: boolean;
   onSaveCurrent: () => void;
@@ -47,6 +47,15 @@ export const ReplayModal: React.FC<ReplayModalProps> = ({
   onClose,
 }) => {
   const [selectedTag, setSelectedTag] = useState<string>('ALL');
+  const [copiedAll, setCopiedAll] = useState(false);
+
+  const handleExportAll = () => {
+    const jsonl = filtered.map((r) => JSON.stringify(r)).join('\n');
+    navigator.clipboard?.writeText(jsonl).then(() => {
+      setCopiedAll(true);
+      window.setTimeout(() => setCopiedAll(false), 1800);
+    }).catch(() => {});
+  };
 
   // 按配置标签名分组
   const groups = useMemo(() => {
@@ -146,7 +155,11 @@ export const ReplayModal: React.FC<ReplayModalProps> = ({
               <HardDrive size={11} />
               <span>
                 共 {records.length} 局 · 占用 {formatBytes(totalBytes)} ·{' '}
-                {storage === 'disk' ? '本地 match-logs/ 持久化（每局约 3~5KB）' : '浏览器本地存储'}
+                {storage === 'disk'
+                  ? '本地 match-logs/ 持久化'
+                  : storage === 'indexeddb'
+                  ? 'IndexedDB 海量本地库（可存数千局）'
+                  : '浏览器本地存储'}
               </span>
             </div>
           </div>
@@ -155,6 +168,12 @@ export const ReplayModal: React.FC<ReplayModalProps> = ({
             {canSaveCurrent && (
               <button className="btn-glass" style={{ padding: '6px 11px', fontSize: 12 }} onClick={onSaveCurrent}>
                 <Save size={13} /> 保存当前局
+              </button>
+            )}
+            {filtered.length > 0 && (
+              <button className="btn-glass" style={{ padding: '6px 10px', fontSize: 12 }} onClick={handleExportAll} title="复制当前筛选牌谱（JSONL 格式，方便发回电脑复盘）">
+                {copiedAll ? <Check size={13} color="#5bc297" /> : <Copy size={13} />}
+                <span>{copiedAll ? '已复制' : '导出JSONL'}</span>
               </button>
             )}
             <button className="btn-glass" style={{ padding: '6px 10px', fontSize: 12 }} onClick={onRefresh} title="刷新列表">

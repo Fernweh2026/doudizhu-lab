@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { decideAiBid, decideAiPlay } from './ai/aiPlayer';
 import { DebugMatrixDrawer } from './components/DebugMatrixDrawer';
 import { GameTable } from './components/GameTable';
@@ -86,8 +87,10 @@ export const App: React.FC = () => {
   const [replayModalOpen, setReplayModalOpen] = useState(false);
   const [matchRecords, setMatchRecords] = useState<MatchRecord[]>([]);
   const [matchBytes, setMatchBytes] = useState(0);
-  const [matchStorage, setMatchStorage] = useState<'disk' | 'local'>('disk');
+  const [matchStorage, setMatchStorage] = useState<'disk' | 'indexeddb' | 'local'>('disk');
   const [matchLoading, setMatchLoading] = useState(false);
+  const trackerOpenSetterRef = React.useRef<((open: boolean) => void) | null>(null);
+  const isNativeApp = Capacitor.isNativePlatform();
 
   const [replayRecord, setReplayRecord] = useState<MatchRecord | null>(null);
   const [replayStep, setReplayStep] = useState(0);
@@ -243,6 +246,7 @@ export const App: React.FC = () => {
             setMultiModalOpen(false);
             setShowSetup(false);
             setDrawerOpen(false);
+            setRevealHands(false);
             const dealt = dealNewGame(msg.deckConfig, msg.ruleConfig, msg.dealSeed, false, false, {
               id: msg.presetId,
               name: msg.presetName,
@@ -415,6 +419,7 @@ export const App: React.FC = () => {
   }, []);
 
   const handleChangeDeck = useCallback((next: DeckConfig) => {
+    if (multiModeRef.current === 'guest') return;
     setDeckConfig(next);
   }, []);
 
@@ -425,6 +430,7 @@ export const App: React.FC = () => {
         setReplayState((prev) => (prev ? updateRulesLive(prev, next) : prev));
         return;
       }
+      if (multiModeRef.current === 'guest') return;
       setRuleConfig(next);
       setGameState((prev) => updateRulesLive(prev, next));
       if (multiModeRef.current === 'host') {
@@ -435,10 +441,14 @@ export const App: React.FC = () => {
   );
 
   const handleApplyPreset = useCallback((deck: DeckConfig, rules: RuleConfig, presetId: string | null = null) => {
+    if (multiModeRef.current === 'guest') return;
     setDeckConfig(deck);
     setRuleConfig(rules);
     setActiveCustomPresetId(presetId);
     setGameState((prev) => updateRulesLive(prev, rules));
+    if (multiModeRef.current === 'host') {
+      hostRef.current?.broadcast({ type: 'RULE_UPDATE', rules });
+    }
   }, []);
 
   const handleStartGame = useCallback(() => {
@@ -459,6 +469,7 @@ export const App: React.FC = () => {
     });
 
     if (multiModeRef.current === 'host' && hostRef.current) {
+      setRevealHands(false);
       const seats = hostRef.current.getSeats();
       dealt.players = dealt.players.map((p, idx) => ({
         ...p,
@@ -582,6 +593,36 @@ export const App: React.FC = () => {
     gameState.bidResponses,
   ]);
 
+  // 注册安卓系统返回键钩子：优先关闭弹窗/抽屉/实验台，避免直接误退 App
+  useEffect(() => {
+    const win = window as unknown as { __handleAndroidBack?: () => boolean };
+    win.__handleAndroidBack = () => {
+      if (multiModalOpen) {
+        setMultiModalOpen(false);
+        return true;
+      }
+      if (replayModalOpen) {
+        setReplayModalOpen(false);
+        return true;
+      }
+      if (drawerOpen) {
+        setDrawerOpen(false);
+        return true;
+      }
+      if (showSetup && gameStateRef.current.phase !== 'setup') {
+        setShowSetup(false);
+        return true;
+      }
+      if (trackerOpenSetterRef.current) {
+        trackerOpenSetterRef.current(false);
+      }
+      return false;
+    };
+    return () => {
+      delete win.__handleAndroidBack;
+    };
+  }, [multiModalOpen, replayModalOpen, drawerOpen, showSetup]);
+
   const displayState = replayState ?? gameState;
   const replayRuleChangeSteps = replayRecord
     ? replayRecord.actions
@@ -600,6 +641,9 @@ export const App: React.FC = () => {
         sortMode={sortMode}
         localSeat={localSeat}
         multiplayerRoomCode={roomCode}
+        isMultiplayer={multiMode !== 'idle'}
+        isNativeApp={isNativeApp}
+        onTrackerOpenRef={trackerOpenSetterRef}
         replayControl={
           replayRecord
             ? {
@@ -655,6 +699,7 @@ export const App: React.FC = () => {
           customPresets={customPresets}
           activeCustomPresetId={activeCustomPresetId}
           canReturnToGame={gameState.phase !== 'setup'}
+          rulesReadOnly={multiMode === 'guest'}
           onChangeDeck={handleChangeDeck}
           onChangeRules={handleChangeRules}
           onApplyPreset={handleApplyPreset}
@@ -678,6 +723,7 @@ export const App: React.FC = () => {
           simHistory={simHistory}
           customPresets={customPresets}
           activeCustomPresetId={replayRecord ? null : activeCustomPresetId}
+          rulesReadOnly={multiMode === 'guest'}
           onChangeDeck={handleChangeDeck}
           onChangeRules={handleChangeRules}
           onApplyPreset={handleApplyPreset}

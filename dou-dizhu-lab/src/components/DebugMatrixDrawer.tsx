@@ -30,6 +30,8 @@ interface DebugMatrixDrawerProps {
   customPresets: LabPreset[];
   activeCustomPresetId: string | null;
   canReturnToGame?: boolean;
+  /** 联机客机端规则面板只读，以房主设置为准 */
+  rulesReadOnly?: boolean;
   onChangeDeck: (next: DeckConfig) => void;
   onChangeRules: (next: RuleConfig) => void;
   onApplyPreset: (deck: DeckConfig, rules: RuleConfig, presetId?: string | null) => void;
@@ -132,6 +134,7 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
   customPresets,
   activeCustomPresetId,
   canReturnToGame = false,
+  rulesReadOnly = false,
   onChangeDeck,
   onChangeRules,
   onApplyPreset,
@@ -157,14 +160,16 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
     }).catch(() => {});
   };
   const isSetup = mode === 'setup';
-  const isDeckLocked = !isSetup;
+  const isDeckLocked = !isSetup || rulesReadOnly;
   const summary = summarizeDeck(deckConfig, 3);
 
   const patchDeck = (patch: Partial<DeckConfig>) => {
+    if (isDeckLocked) return;
     const next = { ...deckConfig, ...patch };
     onChangeDeck(next);
   };
   const patchRule = (patch: Partial<RuleConfig>) => {
+    if (rulesReadOnly) return;
     const next = { ...ruleConfig, ...patch };
     onChangeRules(next);
   };
@@ -468,12 +473,14 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
   );
 
   const horizontalAxis = (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10, opacity: rulesReadOnly ? 0.62 : 1, pointerEvents: rulesReadOnly ? 'none' : 'auto' }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600, color: 'var(--accent)' }}>
           <SlidersHorizontal size={15} /> 横向轴 · 出牌规则限制
         </div>
-        <span style={{ fontSize: 10, color: 'var(--emerald-ok)' }}>支持局中热切换</span>
+        <span style={{ fontSize: 10, color: rulesReadOnly ? 'var(--text-dim)' : 'var(--emerald-ok)' }}>
+          {rulesReadOnly ? '房主控制（只读）' : '支持局中热切换'}
+        </span>
       </div>
 
       {/* 顺子与连对 */}
@@ -1017,7 +1024,22 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
       <div style={{ flex: 1, overflowY: 'auto', padding: 14, display: 'flex', flexDirection: 'column', gap: 16 }}>
         {subTab === 'matrix' && (
           <>
-            {presetBar}
+            {rulesReadOnly ? (
+              <div
+                style={{
+                  fontSize: 11.5,
+                  padding: '8px 10px',
+                  borderRadius: 10,
+                  background: 'rgba(216,183,116,0.1)',
+                  border: '1px solid var(--accent-border)',
+                  color: 'var(--accent)',
+                }}
+              >
+                联机模式：牌库与出牌规则均以房主设置为准，当前为只读查看。
+              </div>
+            ) : (
+              presetBar
+            )}
             {horizontalAxis}
             <div style={{ height: 1, background: 'rgba(255,255,255,0.08)' }} />
             {verticalAxis}
