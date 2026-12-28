@@ -17,7 +17,7 @@ import {
   undoLastHumanTurn,
   updateRulesLive,
 } from './engine/gameEngine';
-import { CLASSIC_DECK, CLASSIC_RULES, LabPreset } from './engine/presets';
+import { CLASSIC_DECK, CLASSIC_RULES, LAB_PRESETS, LabPreset } from './engine/presets';
 import { Card, DeckConfig, GameState, MatchAction, MatchRecord, RuleConfig, SimStats, ThemeId } from './engine/types';
 import { deleteMatchRecord, loadMatchRecords, saveMatchRecord } from './utils/matchStore';
 import { generateRoomCode, NetMessage, RoomGuest, RoomHost, SeatInfo } from './utils/multiplayer';
@@ -37,6 +37,8 @@ const THEMES: ThemeId[] = ['emerald', 'indigo', 'charcoal'];
 const MUSIC_STYLES: MusicStyle[] = ['off', 'gothic', 'garden', 'happy'];
 const CUSTOM_PRESETS_KEY = 'ddz-lab-custom-presets-v1';
 
+const BUILTIN_NAMES = new Set(LAB_PRESETS.map((p) => p.name));
+
 function loadCustomPresets(): LabPreset[] {
   try {
     const raw = window.localStorage.getItem(CUSTOM_PRESETS_KEY);
@@ -44,7 +46,15 @@ function loadCustomPresets(): LabPreset[] {
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
     return parsed
-      .filter((p) => p && typeof p.id === 'string' && typeof p.name === 'string' && p.deck && p.rules)
+      .filter(
+        (p) =>
+          p &&
+          typeof p.id === 'string' &&
+          typeof p.name === 'string' &&
+          p.deck &&
+          p.rules &&
+          !BUILTIN_NAMES.has(p.name)
+      )
       .map((p) => ({
         ...p,
         deck: { ...CLASSIC_DECK, ...p.deck },

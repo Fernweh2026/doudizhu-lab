@@ -670,18 +670,24 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
 
   const presetBar = (
     <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
-      {LAB_PRESETS.map((p) => (
-        <button
-          key={p.id}
-          className={`lab-chip ${!activeCustomPresetId ? 'active' : ''}`}
-          title={p.description}
-          onClick={() => onApplyPreset(p.deck, p.rules, null)}
-        >
-          <Sparkles size={11} />
-          <span>{p.name}</span>
-          <span style={{ fontSize: 10, opacity: 0.72, fontFamily: 'var(--font-mono)' }}>{p.badge}</span>
-        </button>
-      ))}
+      {LAB_PRESETS.map((p) => {
+        const isBuiltinActive =
+          !activeCustomPresetId &&
+          JSON.stringify(p.deck) === JSON.stringify(deckConfig) &&
+          JSON.stringify(p.rules) === JSON.stringify(ruleConfig);
+        return (
+          <button
+            key={p.id}
+            className={`lab-chip ${isBuiltinActive ? 'active' : ''}`}
+            title={p.description}
+            onClick={() => onApplyPreset(p.deck, p.rules, null)}
+          >
+            <Sparkles size={11} />
+            <span>{p.name}</span>
+            <span style={{ fontSize: 10, opacity: 0.72, fontFamily: 'var(--font-mono)' }}>{p.badge}</span>
+          </button>
+        );
+      })}
 
       {customPresets.map((p) => {
         const isCurrent = p.id === activeCustomPresetId;
