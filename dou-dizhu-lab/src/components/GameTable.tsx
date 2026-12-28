@@ -435,7 +435,9 @@ export const GameTable: React.FC<GameTableProps> = ({
           left: 0,
           right: 0,
           zIndex: 30,
-          padding: isCompact ? '6px 10px' : '12px 18px',
+          padding: isCompact
+            ? '6px max(10px, env(safe-area-inset-right)) 6px max(10px, env(safe-area-inset-left))'
+            : '12px 18px',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
@@ -634,8 +636,8 @@ export const GameTable: React.FC<GameTableProps> = ({
         style={{
           position: 'absolute',
           top: isCompact ? 42 : '23%',
-          left: isCompact ? 10 : 26,
-          right: isCompact ? 10 : 26,
+          left: isCompact ? 'max(10px, env(safe-area-inset-left))' : 26,
+          right: isCompact ? 'max(10px, env(safe-area-inset-right))' : 26,
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'flex-start',
@@ -1023,7 +1025,7 @@ export const GameTable: React.FC<GameTableProps> = ({
 
         {/* 扇形手牌 */}
         {state.phase !== 'setup' && state.phase !== 'dealing' && (
-          <div style={{ width: '100%', padding: '0 16px' }} onDoubleClick={() => setSelectedIds(new Set())}>
+          <div style={{ width: '100%', padding: isCompact ? '0 max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left))' : '0 16px' }} onDoubleClick={() => setSelectedIds(new Set())}>
             <CardFan
               cards={sortedHumanHand}
               selectedIds={selectedIds}
