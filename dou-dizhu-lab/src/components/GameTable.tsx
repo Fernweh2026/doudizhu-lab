@@ -88,6 +88,42 @@ const THEME_NAMES: Record<ThemeId, string> = {
   charcoal: '暖炭灰',
 };
 
+const REMATCH_BTN_STYLES: Record<ThemeId, React.CSSProperties> = {
+  emerald: {
+    background: 'linear-gradient(135deg, #52d1a0 0%, #2b9b73 100%)',
+    borderColor: 'rgba(142, 240, 199, 0.72)',
+    color: '#072219',
+    boxShadow: '0 10px 28px rgba(43, 155, 115, 0.42), inset 0 1px 0 rgba(255,255,255,0.45)',
+  },
+  indigo: {
+    background: 'linear-gradient(135deg, #7db4f8 0%, #3d74c8 100%)',
+    borderColor: 'rgba(176, 210, 255, 0.76)',
+    color: '#09182f',
+    boxShadow: '0 10px 28px rgba(61, 116, 200, 0.44), inset 0 1px 0 rgba(255,255,255,0.45)',
+  },
+  charcoal: {
+    background: 'linear-gradient(135deg, #e5c694 0%, #b58c52 100%)',
+    borderColor: 'rgba(242, 216, 172, 0.76)',
+    color: '#1c1409',
+    boxShadow: '0 10px 28px rgba(181, 140, 82, 0.42), inset 0 1px 0 rgba(255,255,255,0.45)',
+  },
+};
+
+const FARMER_WIN_BANNER_STYLES: Record<ThemeId, { background: string; borderColor: string }> = {
+  emerald: {
+    background: 'linear-gradient(135deg, rgba(28, 116, 86, 0.92), rgba(18, 76, 58, 0.92))',
+    borderColor: '#8ef0c7',
+  },
+  indigo: {
+    background: 'linear-gradient(135deg, rgba(42, 86, 156, 0.92), rgba(26, 54, 108, 0.92))',
+    borderColor: '#a6c8ff',
+  },
+  charcoal: {
+    background: 'linear-gradient(135deg, rgba(130, 102, 66, 0.92), rgba(84, 64, 42, 0.92))',
+    borderColor: '#e6c99e',
+  },
+};
+
 function formatSignedScore(v: number): string {
   if (v > 0) return `+${v}`;
   return String(v);
@@ -278,20 +314,34 @@ export const GameTable: React.FC<GameTableProps> = ({
     { x: -320, y: -30, rot: -16 },
   ];
 
-  // 紧凑剩余牌渲染（结算摊牌或明牌透视共用）
-  const renderMiniHandRows = (cards: Card[], align: 'left' | 'right', rowSize = 10) => {
+  // 剩余牌渲染（桌面结算摊牌使用大号 sm 卡片清晰舒展，紧凑模式与明牌透视保持整齐）
+  const renderMiniHandRows = (
+    cards: Card[],
+    align: 'left' | 'right',
+    rowSize = 10,
+    isSettlement = false
+  ) => {
     const sorted = sortCardsByRank(cards);
+    const cardSize: 'xs' | 'sm' = isSettlement && !isCompact ? 'sm' : 'xs';
+    const overlap = cardSize === 'sm' ? -27 : isCompact ? -21 : -20;
     const rows: Card[][] = [];
     for (let i = 0; i < sorted.length; i += rowSize) {
       rows.push(sorted.slice(i, i + rowSize));
     }
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: isCompact ? 2 : 3, alignItems: align === 'right' ? 'flex-end' : 'flex-start' }}>
+      <div
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          gap: cardSize === 'sm' ? 6 : isCompact ? 3 : 4,
+          alignItems: align === 'right' ? 'flex-end' : 'flex-start',
+        }}
+      >
         {rows.map((row, rIdx) => (
           <div key={rIdx} style={{ display: 'flex', alignItems: 'center' }}>
             {row.map((c, cIdx) => (
-              <div key={c.id} style={{ marginLeft: cIdx === 0 ? 0 : isCompact ? -24 : -21, zIndex: cIdx }}>
-                <PlayingCard card={c} size="xs" />
+              <div key={c.id} style={{ marginLeft: cIdx === 0 ? 0 : overlap, zIndex: cIdx }}>
+                <PlayingCard card={c} size={cardSize} />
               </div>
             ))}
           </div>
@@ -452,11 +502,11 @@ export const GameTable: React.FC<GameTableProps> = ({
             paddingTop: 2,
           }}
         >
-          {/* 结算态：直接展示 +/- 分数与剩余牌（仿 JJ 截图 3） */}
+          {/* 结算态：直接展示 +/- 分数与大号清晰剩余牌（仿 JJ 截图 3） */}
           {isFinished ? (
             <>
               {renderScoreDelta(delta)}
-              {player.hand.length > 0 && renderMiniHandRows(player.hand, side, isCompact ? 8 : 10)}
+              {player.hand.length > 0 && renderMiniHandRows(player.hand, side, isCompact ? 9 : 10, true)}
             </>
           ) : (
             <>
@@ -1008,9 +1058,11 @@ export const GameTable: React.FC<GameTableProps> = ({
                 borderRadius: 999,
                 background: state.players[state.winnerId].isLandlord
                   ? 'linear-gradient(135deg, rgba(168, 118, 28, 0.92), rgba(108, 72, 16, 0.92))'
-                  : 'linear-gradient(135deg, rgba(28, 116, 86, 0.92), rgba(18, 76, 58, 0.92))',
+                  : FARMER_WIN_BANNER_STYLES[theme].background,
                 border: `1.5px solid ${
-                  state.players[state.winnerId].isLandlord ? '#ffd97d' : '#8ef0c7'
+                  state.players[state.winnerId].isLandlord
+                    ? '#ffd97d'
+                    : FARMER_WIN_BANNER_STYLES[theme].borderColor
                 }`,
                 boxShadow: '0 14px 36px rgba(0,0,0,0.45)',
               }}
@@ -1151,10 +1203,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                     fontSize: isCompact ? 15 : 18,
                     fontWeight: 800,
                     letterSpacing: '0.06em',
-                    background: 'linear-gradient(135deg, #52d1a0 0%, #2b9b73 100%)',
-                    borderColor: 'rgba(142, 240, 199, 0.72)',
-                    color: '#072219',
-                    boxShadow: '0 10px 28px rgba(43, 155, 115, 0.42), inset 0 1px 0 rgba(255,255,255,0.45)',
+                    ...REMATCH_BTN_STYLES[theme],
                   }}
                   onClick={onRedeal}
                   title={isGuest ? '等待房主开启下一局' : '立即开始下一局'}
@@ -1296,66 +1345,101 @@ export const GameTable: React.FC<GameTableProps> = ({
         </div>
       )}
 
-      {/* 左下角：自己的头像 + 名字 + 累计积分（仿 JJ 布局，完全不占底部高度） */}
+      {/* 左下角：自己的头像（与两家同尺寸）+ 结算时得分与大号余牌直接紧贴头像右侧 */}
       {state.phase !== 'setup' && (
         <div
           style={{
             position: 'absolute',
-            left: isCompact ? 'max(10px, env(safe-area-inset-left))' : 24,
-            bottom: isFinished ? (isCompact ? 24 : 52) : handTopFromBottom + (isCompact ? 4 : 10),
+            left: isCompact ? 'max(10px, env(safe-area-inset-left))' : 28,
+            bottom: isFinished ? (isCompact ? 74 : 118) : handTopFromBottom + (isCompact ? 4 : 10),
             display: 'flex',
-            alignItems: 'center',
-            gap: isCompact ? 7 : 10,
+            alignItems: isFinished ? 'flex-start' : 'center',
+            gap: isCompact ? 8 : 14,
             zIndex: 22,
             pointerEvents: 'none',
           }}
         >
+          {/* 头像 + 名字 + 累计分（与左右对手完全统一尺寸与排版） */}
           <div
             style={{
-              width: isCompact ? 34 : 44,
-              height: isCompact ? 34 : 44,
-              borderRadius: isCompact ? 10 : 12,
-              background: human.isLandlord
-                ? 'linear-gradient(145deg, #ecc977, #a87b2d)'
-                : 'linear-gradient(145deg, rgba(91,194,151,0.38), rgba(24,72,58,0.62))',
-              border: `2px solid ${
-                isMyBidTurn || isMyPlayTurn
-                  ? '#ffd166'
-                  : human.isLandlord
-                  ? 'rgba(255,216,120,0.85)'
-                  : 'rgba(255,255,255,0.22)'
-              }`,
-              color: human.isLandlord ? '#18140d' : '#fff',
               display: 'flex',
+              flexDirection: 'column',
               alignItems: 'center',
-              justifyContent: 'center',
-              fontWeight: 700,
-              fontSize: isCompact ? 13 : 16,
-              boxShadow: isMyBidTurn || isMyPlayTurn ? '0 0 18px rgba(255,209,102,0.45)' : '0 6px 16px rgba(0,0,0,0.32)',
+              gap: isCompact ? 2 : 4,
+              width: isCompact ? 60 : 78,
               flexShrink: 0,
             }}
           >
-            {human.isLandlord ? <Crown size={isCompact ? 17 : 21} /> : humanShortName.slice(0, 1)}
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <span style={{ fontSize: isCompact ? 11.5 : 13, fontWeight: 700, textShadow: '0 1px 4px rgba(0,0,0,0.6)' }}>
-                {humanShortName}
-              </span>
-              {isFinished && renderScoreDelta(humanDelta, 'sm')}
-            </div>
-            <span
+            <div
               style={{
-                fontSize: isCompact ? 11 : 12.5,
+                width: isCompact ? 42 : 54,
+                height: isCompact ? 42 : 54,
+                borderRadius: isCompact ? 11 : 14,
+                background: human.isLandlord
+                  ? 'linear-gradient(145deg, #ecc977, #a87b2d)'
+                  : 'linear-gradient(145deg, rgba(255,255,255,0.16), rgba(255,255,255,0.06))',
+                border: `2px solid ${
+                  isMyBidTurn || isMyPlayTurn
+                    ? '#ffd166'
+                    : human.isLandlord
+                    ? 'rgba(255,216,120,0.85)'
+                    : 'rgba(255,255,255,0.22)'
+                }`,
+                color: human.isLandlord ? '#18140d' : '#fff',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                fontWeight: 700,
+                fontSize: isCompact ? 15 : 19,
+                boxShadow:
+                  isMyBidTurn || isMyPlayTurn
+                    ? '0 0 20px rgba(255,209,102,0.45)'
+                    : '0 8px 20px rgba(0,0,0,0.32)',
+                flexShrink: 0,
+              }}
+            >
+              {human.isLandlord ? <Crown size={isCompact ? 20 : 25} /> : humanShortName.slice(0, 1)}
+            </div>
+            <div
+              style={{
+                fontSize: isCompact ? 10.5 : 12,
+                fontWeight: 600,
+                color: 'var(--text-main)',
+                whiteSpace: 'nowrap',
+                textShadow: '0 1px 4px rgba(0,0,0,0.6)',
+              }}
+            >
+              {humanShortName}
+            </div>
+            <div
+              style={{
+                fontSize: isCompact ? 10.5 : 12,
                 fontFamily: 'var(--font-mono)',
                 fontWeight: 700,
                 color: humanTotalScore < 0 ? '#e59f9f' : '#ffd166',
+                lineHeight: 1.1,
                 textShadow: '0 1px 4px rgba(0,0,0,0.6)',
               }}
             >
               {humanTotalScore}
-            </span>
+            </div>
           </div>
+
+          {/* 结算态：得分与剩余牌紧贴头像右侧展开（与左右对手布局完全统一） */}
+          {isFinished && (
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'flex-start',
+                gap: isCompact ? 4 : 6,
+                paddingTop: 2,
+              }}
+            >
+              {renderScoreDelta(humanDelta, 'lg')}
+              {human.hand.length > 0 && renderMiniHandRows(human.hand, 'left', isCompact ? 10 : 12, true)}
+            </div>
+          )}
         </div>
       )}
 
@@ -1406,21 +1490,6 @@ export const GameTable: React.FC<GameTableProps> = ({
             onChangeSelection={setSelectedIds}
             disabled={Boolean(replayControl)}
           />
-        </div>
-      )}
-
-      {/* 结算态：自己在左下角展示剩余手牌（若有） */}
-      {isFinished && human.hand.length > 0 && (
-        <div
-          style={{
-            position: 'absolute',
-            left: isCompact ? 'max(10px, env(safe-area-inset-left))' : 24,
-            bottom: isCompact ? 70 : 114,
-            zIndex: 20,
-            pointerEvents: 'none',
-          }}
-        >
-          {renderMiniHandRows(human.hand, 'left', isCompact ? 10 : 14)}
         </div>
       )}
 
