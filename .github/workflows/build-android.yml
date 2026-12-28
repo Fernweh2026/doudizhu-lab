@@ -1,0 +1,76 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'dou-dizhu-lab/**'
+      - '.github/workflows/build-android.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: dou-dizhu-lab/package-lock.json
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install dependencies & build web bundle
+        working-directory: dou-dizhu-lab
+        run: |
+          npm ci
+          npm test
+          npm run build
+
+      - name: Ensure Capacitor Android project (landscape & fullscreen)
+        working-directory: dou-dizhu-lab
+        run: |
+          npx cap sync android
+
+      - name: Build Debug APK
+        working-directory: dou-dizhu-lab/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: doudizhu-lab-android-apk
+          path: dou-dizhu-lab/android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30
+
+      - name: Rename APK for release
+        run: |
+          cp dou-dizhu-lab/android/app/build/outputs/apk/debug/app-debug.apk doudizhu-lab-latest.apk
+
+      - name: Publish latest APK to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-apk
+          name: 斗地主改良实验台 · 最新安卓横屏离线版 APK
+          body: |
+            100% 离线单机运行，强制横屏、无地址栏全屏沉浸体验，自带「三张扇形扑克」桌面图标。
+            直接下载下方 `doudizhu-lab-latest.apk` 发到安卓手机点击安装即可。
+          files: doudizhu-lab-latest.apk
+          make_latest: true

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowLeft, ArrowRight, BarChart3, BookmarkPlus, Check, History, Layers, Lock, Play, RefreshCw, RotateCcw, SlidersHorizontal, Sparkles, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, BarChart3, BookmarkPlus, Check, Copy, History, Layers, Lock, Play, RefreshCw, RotateCcw, SlidersHorizontal, Sparkles, X } from 'lucide-react';
 import { summarizeDeck } from '../engine/deck';
 import { LAB_PRESETS, LabPreset } from '../engine/presets';
 import {
@@ -147,6 +147,15 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
   const [subTab, setSubTab] = useState<'matrix' | 'tracker' | 'log' | 'sim'>('matrix');
   const [savingPreset, setSavingPreset] = useState(false);
   const [presetName, setPresetName] = useState('');
+  const [copiedPresets, setCopiedPresets] = useState(false);
+
+  const handleCopyPresetsJson = () => {
+    const json = JSON.stringify(customPresets, null, 2);
+    navigator.clipboard?.writeText(json).then(() => {
+      setCopiedPresets(true);
+      window.setTimeout(() => setCopiedPresets(false), 1800);
+    }).catch(() => {});
+  };
   const isSetup = mode === 'setup';
   const isDeckLocked = !isSetup;
   const summary = summarizeDeck(deckConfig, 3);
@@ -796,6 +805,18 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
         >
           <BookmarkPlus size={12} />
           <span>保存当前搭配</span>
+        </button>
+      )}
+
+      {customPresets.length > 0 && (
+        <button
+          className="lab-chip"
+          style={{ fontSize: 11, opacity: 0.85 }}
+          onClick={handleCopyPresetsJson}
+          title="复制全部自定义搭配 JSON（可发给别人导入或发给开发者设为默认预设）"
+        >
+          {copiedPresets ? <Check size={11} color="#5bc297" /> : <Copy size={11} />}
+          <span>{copiedPresets ? '已复制' : '导出JSON'}</span>
         </button>
       )}
     </div>

@@ -38,9 +38,13 @@ export const CardFan: React.FC<CardFanProps> = ({
   const dragRef = useRef<DragRangeState | null>(null);
   const [dragState, setDragState] = useState<DragRangeState | null>(null);
   const [viewportW, setViewportW] = useState(typeof window !== 'undefined' ? window.innerWidth : 1280);
+  const [viewportH, setViewportH] = useState(typeof window !== 'undefined' ? window.innerHeight : 760);
 
   useEffect(() => {
-    const onResize = () => setViewportW(window.innerWidth);
+    const onResize = () => {
+      setViewportW(window.innerWidth);
+      setViewportH(window.innerHeight);
+    };
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
@@ -58,12 +62,19 @@ export const CardFan: React.FC<CardFanProps> = ({
   }, []);
 
   const n = cards.length;
-  const cardW = viewportW < 780 ? 64 : 84;
+  const isShort = viewportH <= 540;
+  const cardW = isShort
+    ? Math.min(68, Math.max(48, Math.floor((viewportH - 175) / 1.42)))
+    : viewportW < 780
+    ? 60
+    : 84;
   const cardH = Math.round(cardW * 1.42);
-  const maxWidth = Math.min(viewportW - 80, 1080);
-  const step = n > 1 ? Math.min(44, Math.max(22, (maxWidth - cardW) / (n - 1))) : 0;
+  const maxWidth = Math.min(viewportW - (isShort ? 36 : 80), 1080);
+  const step = n > 1 ? Math.min(isShort ? 36 : 44, Math.max(isShort ? 20 : 22, (maxWidth - cardW) / (n - 1))) : 0;
   const totalWidth = n > 0 ? cardW + (n - 1) * step : 0;
   const mid = (n - 1) / 2;
+  const topPad = isShort ? 16 : 24;
+  const selectLift = isShort ? 13 : 20;
 
   const getIndexFromClientX = (clientX: number): number => {
     const el = containerRef.current;
@@ -206,7 +217,7 @@ export const CardFan: React.FC<CardFanProps> = ({
       style={{
         position: 'relative',
         width: totalWidth,
-        height: cardH + 34,
+        height: cardH + (isShort ? 20 : 34),
         margin: '0 auto',
         userSelect: 'none',
         touchAction: 'none',
@@ -273,8 +284,8 @@ export const CardFan: React.FC<CardFanProps> = ({
           : 'none';
 
         const offset = i - mid;
-        const arcAngle = n > 1 ? offset * (n > 20 ? 0.52 : 0.72) : 0;
-        const arcLift = Math.pow(Math.abs(offset) / Math.max(1, mid), 2) * (n > 16 ? 12 : 8);
+        const arcAngle = n > 1 ? offset * (isShort ? 0.3 : n > 20 ? 0.52 : 0.72) : 0;
+        const arcLift = Math.pow(Math.abs(offset) / Math.max(1, mid), 2) * (isShort ? 4 : n > 16 ? 12 : 8);
 
         return (
           <motion.div
@@ -283,17 +294,17 @@ export const CardFan: React.FC<CardFanProps> = ({
             initial={{ opacity: 0, y: -120, scale: 0.72, rotate: -14 }}
             animate={{
               opacity: 1,
-              y: isSelected ? -20 + arcLift * 0.35 : arcLift,
+              y: isSelected ? -selectLift + arcLift * 0.35 : arcLift,
               scale: 1,
               rotate: arcAngle,
             }}
             exit={{ opacity: 0, y: -110, scale: 0.8 }}
-            whileHover={disabled || dragState ? undefined : { y: isSelected ? -26 : -10 + arcLift * 0.5 }}
+            whileHover={disabled || dragState ? undefined : { y: isSelected ? -(selectLift + 5) : -10 + arcLift * 0.5 }}
             transition={{ type: 'spring', stiffness: 440, damping: 34, mass: 0.8 }}
             style={{
               position: 'absolute',
               left: i * step,
-              top: 24,
+              top: topPad,
               zIndex: i,
               pointerEvents: 'none',
               transformOrigin: '50% 100%',
@@ -301,7 +312,7 @@ export const CardFan: React.FC<CardFanProps> = ({
           >
             <PlayingCard
               card={card}
-              size={viewportW < 780 ? 'md' : 'lg'}
+              size={isShort || viewportW < 780 ? 'md' : 'lg'}
               selected={isSelected}
               dragPreview={previewMode}
               style={{ width: cardW, height: cardH }}

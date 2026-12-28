@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">斗地主改良实验台</string>
+    <string name="title_activity_main">斗地主改良实验台</string>
+    <string name="package_name">com.fernweh.doudizhulab</string>
+    <string name="custom_url_scheme">com.fernweh.doudizhulab</string>
+</resources>

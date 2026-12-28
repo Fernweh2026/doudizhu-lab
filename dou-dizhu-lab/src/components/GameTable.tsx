@@ -9,6 +9,8 @@ import {
   History,
   LayoutGrid,
   Lightbulb,
+  Maximize2,
+  Minimize2,
   Music,
   Palette,
   Pause,
@@ -104,6 +106,31 @@ export const GameTable: React.FC<GameTableProps> = ({
   const [shakeKey, setShakeKey] = useState(0);
   const [toastBanner, setToastBanner] = useState<GameState['lastBanner']>(null);
   const [trackerOpen, setTrackerOpen] = useState(false);
+  const [viewport, setViewport] = useState(() => ({
+    w: typeof window !== 'undefined' ? window.innerWidth : 1280,
+    h: typeof window !== 'undefined' ? window.innerHeight : 760,
+  }));
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  useEffect(() => {
+    const onResize = () => setViewport({ w: window.innerWidth, h: window.innerHeight });
+    const onFs = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    window.addEventListener('resize', onResize);
+    document.addEventListener('fullscreenchange', onFs);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      document.removeEventListener('fullscreenchange', onFs);
+    };
+  }, []);
+
+  const isCompact = viewport.h <= 540 || viewport.w <= 960;
+  const toggleFullscreen = () => {
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen?.().catch(() => {});
+    } else {
+      document.exitFullscreen?.().catch(() => {});
+    }
+  };
 
   const human = state.players[0];
   const rightAi = state.players[1];
@@ -201,8 +228,8 @@ export const GameTable: React.FC<GameTableProps> = ({
           display: 'flex',
           flexDirection: 'column',
           alignItems: side === 'left' ? 'flex-start' : 'flex-end',
-          gap: 10,
-          width: 240,
+          gap: isCompact ? 5 : 10,
+          width: isCompact ? 156 : 240,
           position: 'relative',
         }}
       >
@@ -211,10 +238,10 @@ export const GameTable: React.FC<GameTableProps> = ({
           style={{
             display: 'flex',
             alignItems: 'center',
-            gap: 10,
+            gap: isCompact ? 6 : 10,
             flexDirection: side === 'right' ? 'row-reverse' : 'row',
-            padding: '8px 12px',
-            borderRadius: 14,
+            padding: isCompact ? '5px 8px' : '8px 12px',
+            borderRadius: isCompact ? 11 : 14,
             background: isActive ? 'rgba(216,183,116,0.14)' : 'var(--glass-bg)',
             border: `1px solid ${isActive ? 'var(--accent-border)' : 'var(--glass-border)'}`,
             backdropFilter: 'blur(12px)',
@@ -224,9 +251,9 @@ export const GameTable: React.FC<GameTableProps> = ({
         >
           <div
             style={{
-              width: 38,
-              height: 38,
-              borderRadius: 12,
+              width: isCompact ? 28 : 38,
+              height: isCompact ? 28 : 38,
+              borderRadius: isCompact ? 8 : 12,
               background: player.isLandlord
                 ? 'linear-gradient(145deg, #e2c583, #a87f35)'
                 : 'linear-gradient(145deg, rgba(255,255,255,0.14), rgba(255,255,255,0.05))',
@@ -235,23 +262,25 @@ export const GameTable: React.FC<GameTableProps> = ({
               alignItems: 'center',
               justifyContent: 'center',
               fontWeight: 700,
-              fontSize: 14,
+              fontSize: isCompact ? 12 : 14,
               flexShrink: 0,
             }}
           >
-            {player.isLandlord ? <Crown size={18} /> : player.name.slice(-2, -1)}
+            {player.isLandlord ? <Crown size={isCompact ? 14 : 18} /> : player.name.slice(-2, -1)}
           </div>
 
           <div style={{ textAlign: side === 'right' ? 'right' : 'left' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexDirection: side === 'right' ? 'row-reverse' : 'row' }}>
-              <span style={{ fontSize: 13, fontWeight: 600 }}>{player.name}</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: isCompact ? 4 : 6, flexDirection: side === 'right' ? 'row-reverse' : 'row' }}>
+              <span style={{ fontSize: isCompact ? 11.5 : 13, fontWeight: 600, whiteSpace: 'nowrap' }}>
+                {isCompact ? player.name.replace(/^.*?·\s*/, '') : player.name}
+              </span>
               {player.isLandlord && (
-                <span style={{ fontSize: 9, padding: '1px 5px', borderRadius: 4, background: 'var(--accent)', color: '#17130b', fontWeight: 700 }}>
+                <span style={{ fontSize: 9, padding: '1px 4px', borderRadius: 4, background: 'var(--accent)', color: '#17130b', fontWeight: 700 }}>
                   地主
                 </span>
               )}
             </div>
-            <div style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: 'var(--font-mono)', marginTop: 2 }}>
+            <div style={{ fontSize: isCompact ? 10 : 11, color: 'var(--text-muted)', fontFamily: 'var(--font-mono)', marginTop: 1 }}>
               剩 {player.hand.length} 张
             </div>
           </div>
@@ -267,11 +296,11 @@ export const GameTable: React.FC<GameTableProps> = ({
               rows.push(revealed.slice(i, i + rowSize));
             }
             return (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: side === 'right' ? 'flex-end' : 'flex-start' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: isCompact ? 2 : 4, alignItems: side === 'right' ? 'flex-end' : 'flex-start' }}>
                 {rows.map((row, rIdx) => (
                   <div key={rIdx} style={{ display: 'flex', alignItems: 'center' }}>
                     {row.map((c, cIdx) => (
-                      <div key={c.id} style={{ marginLeft: cIdx === 0 ? 0 : -18, zIndex: cIdx }}>
+                      <div key={c.id} style={{ marginLeft: cIdx === 0 ? 0 : isCompact ? -24 : -18, zIndex: cIdx }}>
                         <PlayingCard card={c} size="xs" />
                       </div>
                     ))}
@@ -280,7 +309,7 @@ export const GameTable: React.FC<GameTableProps> = ({
               </div>
             );
           })()
-        ) : (
+        ) : !isCompact ? (
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexDirection: side === 'right' ? 'row-reverse' : 'row', padding: '0 4px' }}>
             <div style={{ position: 'relative', width: 52, height: 64 }}>
               {Array.from({ length: Math.min(4, player.hand.length) }).map((_, i) => (
@@ -308,7 +337,7 @@ export const GameTable: React.FC<GameTableProps> = ({
               </span>
             )}
           </div>
-        )}
+        ) : null}
 
         {/* AI 动作气泡 & 理由（调试时很有用） */}
         <AnimatePresence mode="wait">
@@ -338,12 +367,12 @@ export const GameTable: React.FC<GameTableProps> = ({
         <div
           style={{
             position: 'absolute',
-            top: -10,
-            [side === 'left' ? 'left' : 'right']: 224,
+            top: isCompact ? 50 : -10,
+            [side === 'left' ? 'left' : 'right']: isCompact ? 8 : 224,
             display: 'flex',
             alignItems: 'center',
             pointerEvents: 'none',
-            minHeight: 74,
+            minHeight: isCompact ? 52 : 74,
             zIndex: 14,
           }}
         >
@@ -358,8 +387,8 @@ export const GameTable: React.FC<GameTableProps> = ({
                 style={{ display: 'flex' }}
               >
                 {player.lastCards.map((c, idx) => (
-                  <div key={c.id} style={{ marginLeft: idx === 0 ? 0 : -33, zIndex: idx }}>
-                    <PlayingCard card={c} size="sm" />
+                  <div key={c.id} style={{ marginLeft: idx === 0 ? 0 : isCompact ? -20 : -33, zIndex: idx }}>
+                    <PlayingCard card={c} size={isCompact ? 'xs' : 'sm'} />
                   </div>
                 ))}
               </motion.div>
@@ -396,47 +425,49 @@ export const GameTable: React.FC<GameTableProps> = ({
           left: 0,
           right: 0,
           zIndex: 30,
-          padding: '12px 18px',
+          padding: isCompact ? '6px 10px' : '12px 18px',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          gap: 12,
+          gap: isCompact ? 6 : 12,
           pointerEvents: 'none',
         }}
       >
         {/* 左侧信息胶囊 */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, pointerEvents: 'auto', flexWrap: 'nowrap', minWidth: 0, flex: '1 1 auto', overflow: 'hidden' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: isCompact ? 4 : 6, pointerEvents: 'auto', flexWrap: 'nowrap', minWidth: 0, flex: '1 1 auto', overflow: 'hidden' }}>
           <button
             className="btn-glass"
-            style={{ padding: '5px 10px', fontSize: 12, fontWeight: 600 }}
+            style={{ padding: isCompact ? '4px 8px' : '5px 10px', fontSize: isCompact ? 11 : 12, fontWeight: 600 }}
             onClick={onOpenSetup}
             title="回到开局配置大厅"
           >
             实验台
           </button>
-          <div
-            style={{
-              padding: '5px 9px',
-              borderRadius: 999,
-              fontSize: 10.5,
-              color: 'var(--text-muted)',
-              background: 'var(--glass-bg)',
-              border: '1px solid var(--glass-border)',
-              backdropFilter: 'blur(12px)',
-              fontFamily: 'var(--font-mono)',
-              whiteSpace: 'nowrap',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              minWidth: 0,
-            }}
-            title={ruleSummary}
-          >
-            {ruleSummary}
-          </div>
+          {!isCompact && (
+            <div
+              style={{
+                padding: '5px 9px',
+                borderRadius: 999,
+                fontSize: 10.5,
+                color: 'var(--text-muted)',
+                background: 'var(--glass-bg)',
+                border: '1px solid var(--glass-border)',
+                backdropFilter: 'blur(12px)',
+                fontFamily: 'var(--font-mono)',
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                minWidth: 0,
+              }}
+              title={ruleSummary}
+            >
+              {ruleSummary}
+            </div>
+          )}
           {state.phase !== 'setup' && (
             <div
               style={{
-                padding: '5px 8px',
+                padding: isCompact ? '4px 7px' : '5px 8px',
                 borderRadius: 999,
                 fontSize: 10.5,
                 color: 'var(--accent)',
@@ -453,60 +484,74 @@ export const GameTable: React.FC<GameTableProps> = ({
         </div>
 
         {/* 右侧控制按钮 */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 5, pointerEvents: 'auto', flexShrink: 0, marginLeft: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: isCompact ? 4 : 5, pointerEvents: 'auto', flexShrink: 0, marginLeft: isCompact ? 4 : 8 }}>
           <button
             className="btn-glass"
             style={{
-              padding: '6px 10px',
-              fontSize: 12,
+              padding: isCompact ? '4px 7px' : '6px 10px',
+              fontSize: isCompact ? 11 : 12,
               borderColor: replayControl ? 'var(--accent-border)' : undefined,
               color: replayControl ? 'var(--accent)' : undefined,
             }}
             onClick={onOpenReplayList}
             title="打开历史对局与回放中心"
           >
-            <History size={14} />
-            <span>回放</span>
+            <History size={13} />
+            {!isCompact && <span>回放</span>}
           </button>
           <button
             className={trackerOpen ? 'btn-primary' : 'btn-glass'}
-            style={{ padding: '6px 11px', fontSize: 12 }}
+            style={{ padding: isCompact ? '4px 7px' : '6px 11px', fontSize: isCompact ? 11 : 12 }}
             onClick={() => setTrackerOpen((v) => !v)}
             title="一键打开/收起悬浮记牌器"
           >
-            <LayoutGrid size={14} />
-            <span>记牌器</span>
+            <LayoutGrid size={13} />
+            {!isCompact && <span>记牌器</span>}
           </button>
-          <button className="btn-glass" style={{ padding: '6px 10px', fontSize: 12 }} onClick={onToggleReveal} title="明牌透视调试">
-            {revealHands ? <EyeOff size={14} /> : <Eye size={14} />}
-            <span>{revealHands ? '隐藏' : '明牌'}</span>
+          <button className="btn-glass" style={{ padding: isCompact ? '4px 7px' : '6px 10px', fontSize: isCompact ? 11 : 12 }} onClick={onToggleReveal} title="明牌透视调试">
+            {revealHands ? <EyeOff size={13} /> : <Eye size={13} />}
+            {!isCompact && <span>{revealHands ? '隐藏' : '明牌'}</span>}
           </button>
-          <button className="btn-glass" style={{ padding: '6px 10px', fontSize: 12 }} disabled={state.history.length === 0} onClick={onUndo} title="悔牌/回退上一手">
-            <Undo2 size={14} />
+          <button className="btn-glass" style={{ padding: isCompact ? '4px 7px' : '6px 10px', fontSize: isCompact ? 11 : 12 }} disabled={state.history.length === 0} onClick={onUndo} title="悔牌/回退上一手">
+            <Undo2 size={13} />
           </button>
-          <button className="btn-glass" style={{ padding: '6px 10px', fontSize: 12 }} onClick={onCycleTheme} title={`切换桌布主题（当前：${THEME_NAMES[theme]}）`}>
-            <Palette size={14} />
-            <span>{THEME_NAMES[theme]}</span>
+          <button className="btn-glass" style={{ padding: isCompact ? '4px 7px' : '6px 10px', fontSize: isCompact ? 11 : 12 }} onClick={onCycleTheme} title={`切换桌布主题（当前：${THEME_NAMES[theme]}）`}>
+            <Palette size={13} />
+            {!isCompact && <span>{THEME_NAMES[theme]}</span>}
           </button>
           <button
-            className={musicStyle !== 'off' ? 'btn-glass' : 'btn-glass'}
+            className="btn-glass"
             style={{
-              padding: '6px 10px',
-              fontSize: 12,
+              padding: isCompact ? '4px 7px' : '6px 10px',
+              fontSize: isCompact ? 11 : 12,
               borderColor: musicStyle !== 'off' ? 'var(--accent-border)' : undefined,
               color: musicStyle !== 'off' ? 'var(--accent)' : undefined,
             }}
             onClick={onCycleMusic}
-            title="点击切换背景音乐风格：无配乐 / 哥特八音盒 / 俏皮花园 / 欢乐牌桌"
+            title={`点击切换背景音乐风格（当前：${MUSIC_STYLE_LABELS[musicStyle]}）`}
           >
-            <Music size={14} />
-            <span>{MUSIC_STYLE_LABELS[musicStyle]}</span>
+            <Music size={13} />
+            {!isCompact && <span>{MUSIC_STYLE_LABELS[musicStyle]}</span>}
           </button>
-          <button className="btn-glass" style={{ padding: '6px 10px', fontSize: 12 }} onClick={onToggleMute} title="音效静音开关">
-            {muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
+          <button className="btn-glass" style={{ padding: isCompact ? '4px 7px' : '6px 10px', fontSize: isCompact ? 11 : 12 }} onClick={onToggleMute} title="音效静音开关">
+            {muted ? <VolumeX size={13} /> : <Volume2 size={13} />}
           </button>
-          <button className="btn-primary" style={{ padding: '6px 14px', fontSize: 12 }} onClick={onOpenDrawer}>
-            <SlidersHorizontal size={13} /> 规则面板
+          <button
+            className="btn-glass"
+            style={{
+              padding: isCompact ? '4px 7px' : '6px 10px',
+              fontSize: isCompact ? 11 : 12,
+              borderColor: isFullscreen ? 'var(--accent-border)' : undefined,
+              color: isFullscreen ? 'var(--accent)' : undefined,
+            }}
+            onClick={toggleFullscreen}
+            title={isFullscreen ? '退出全屏' : '全屏游玩（隐藏手机浏览器地址栏）'}
+          >
+            {isFullscreen ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+            {isCompact && <span>{isFullscreen ? '退出' : '全屏'}</span>}
+          </button>
+          <button className="btn-primary" style={{ padding: isCompact ? '4px 10px' : '6px 14px', fontSize: isCompact ? 11 : 12 }} onClick={onOpenDrawer}>
+            <SlidersHorizontal size={12} /> {isCompact ? '规则' : '规则面板'}
           </button>
         </div>
       </header>
@@ -515,32 +560,32 @@ export const GameTable: React.FC<GameTableProps> = ({
       <div
         style={{
           position: 'absolute',
-          top: 54,
+          top: isCompact ? 34 : 54,
           left: '50%',
           transform: 'translateX(-50%)',
           zIndex: 15,
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
-          gap: 6,
+          gap: isCompact ? 2 : 6,
         }}
       >
         <div
           style={{
             display: 'flex',
-            gap: 8,
-            padding: '8px 12px',
-            borderRadius: 16,
+            gap: isCompact ? 4 : 8,
+            padding: isCompact ? '3px 6px' : '8px 12px',
+            borderRadius: isCompact ? 10 : 16,
             background: 'rgba(0,0,0,0.22)',
             border: '1px solid rgba(255,255,255,0.08)',
             backdropFilter: 'blur(8px)',
           }}
         >
           {state.bottomCards.length === 0
-            ? Array.from({ length: 3 }).map((_, i) => <CardBack key={i} width={52} height={74} />)
+            ? Array.from({ length: 3 }).map((_, i) => <CardBack key={i} width={isCompact ? 28 : 52} height={isCompact ? 40 : 74} />)
             : state.bottomCards.map((c, idx) =>
                 state.landlordId === null ? (
-                  <CardBack key={c.id} width={52} height={74} />
+                  <CardBack key={c.id} width={isCompact ? 28 : 52} height={isCompact ? 40 : 74} />
                 ) : (
                   <motion.div
                     key={c.id}
@@ -548,23 +593,25 @@ export const GameTable: React.FC<GameTableProps> = ({
                     animate={{ rotateY: 0, opacity: 1, scale: 1 }}
                     transition={{ delay: idx * 0.08, duration: 0.35 }}
                   >
-                    <PlayingCard card={c} size="sm" />
+                    <PlayingCard card={c} size={isCompact ? 'xs' : 'sm'} />
                   </motion.div>
                 )
               )}
         </div>
-        <span style={{ fontSize: 11, color: 'var(--text-dim)', letterSpacing: '0.08em' }}>
-          {state.landlordId === null ? '底牌（定地主后翻开）' : `地主底牌 · ${state.bottomCards.length} 张`}
-        </span>
+        {!isCompact && (
+          <span style={{ fontSize: 11, color: 'var(--text-dim)', letterSpacing: '0.08em' }}>
+            {state.landlordId === null ? '底牌（定地主后翻开）' : `地主底牌 · ${state.bottomCards.length} 张`}
+          </span>
+        )}
       </div>
 
       {/* 左右 AI 座位 */}
       <div
         style={{
           position: 'absolute',
-          top: '23%',
-          left: 26,
-          right: 26,
+          top: isCompact ? 42 : '23%',
+          left: isCompact ? 10 : 26,
+          right: isCompact ? 10 : 26,
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'flex-start',
@@ -694,12 +741,12 @@ export const GameTable: React.FC<GameTableProps> = ({
       <div
         style={{
           position: 'absolute',
-          bottom: 242,
+          bottom: isCompact ? 156 : 242,
           left: '50%',
           transform: 'translateX(-50%)',
           display: 'flex',
           alignItems: 'center',
-          minHeight: 74,
+          minHeight: isCompact ? 52 : 74,
           zIndex: 12,
           pointerEvents: 'none',
         }}
@@ -715,8 +762,8 @@ export const GameTable: React.FC<GameTableProps> = ({
               style={{ display: 'flex' }}
             >
               {human.lastCards.map((c, idx) => (
-                <div key={c.id} style={{ marginLeft: idx === 0 ? 0 : -28, zIndex: idx }}>
-                  <PlayingCard card={c} size="sm" />
+                <div key={c.id} style={{ marginLeft: idx === 0 ? 0 : isCompact ? -18 : -28, zIndex: idx }}>
+                  <PlayingCard card={c} size={isCompact ? 'xs' : 'sm'} />
                 </div>
               ))}
             </motion.div>
@@ -730,16 +777,16 @@ export const GameTable: React.FC<GameTableProps> = ({
           position: 'absolute',
           left: 0,
           right: 0,
-          bottom: 14,
+          bottom: isCompact ? 4 : 14,
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
-          gap: 8,
+          gap: isCompact ? 3 : 8,
           zIndex: 20,
         }}
       >
         {/* 叫/抢地主 或 出牌操作条 或 回放控制条 */}
-        <div style={{ minHeight: 42, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
+        <div style={{ minHeight: isCompact ? 30 : 42, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: isCompact ? 6 : 10, flexWrap: 'wrap' }}>
           {replayControl ? (
             <div
               style={{
@@ -820,10 +867,18 @@ export const GameTable: React.FC<GameTableProps> = ({
             <>
               {isMyBidTurn && (
             <>
-              <button className="btn-glass" onClick={() => onBid(false)}>
+              <button
+                className="btn-glass"
+                style={isCompact ? { padding: '5px 14px', fontSize: 12.5 } : undefined}
+                onClick={() => onBid(false)}
+              >
                 {state.biddingStep === 'call' ? '不叫' : '不抢'}
               </button>
-              <button className="btn-primary" onClick={() => onBid(true)}>
+              <button
+                className="btn-primary"
+                style={isCompact ? { padding: '5px 16px', fontSize: 12.5 } : undefined}
+                onClick={() => onBid(true)}
+              >
                 {state.biddingStep === 'call' ? '叫地主' : '抢地主'}
               </button>
             </>
@@ -833,6 +888,7 @@ export const GameTable: React.FC<GameTableProps> = ({
             <>
               <button
                 className="btn-glass"
+                style={isCompact ? { padding: '5px 12px', fontSize: 12.5 } : undefined}
                 disabled={!canPass}
                 onClick={() => {
                   setSelectedIds(new Set());
@@ -841,11 +897,16 @@ export const GameTable: React.FC<GameTableProps> = ({
               >
                 不出
               </button>
-              <button className="btn-glass" onClick={handleHint}>
-                <Lightbulb size={14} /> 提示
+              <button
+                className="btn-glass"
+                style={isCompact ? { padding: '5px 12px', fontSize: 12.5 } : undefined}
+                onClick={handleHint}
+              >
+                <Lightbulb size={isCompact ? 13 : 14} /> 提示
               </button>
               <button
                 className="btn-primary"
+                style={isCompact ? { padding: '5px 15px', fontSize: 12.5 } : undefined}
                 disabled={!preview?.valid}
                 onClick={() => {
                   if (preview?.valid) {
@@ -893,19 +954,19 @@ export const GameTable: React.FC<GameTableProps> = ({
         ) : state.phase !== 'setup' && state.phase !== 'dealing' && (
           <div
             style={{
-              minHeight: 36,
+              minHeight: isCompact ? 26 : 36,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              gap: 12,
+              gap: isCompact ? 8 : 12,
               flexWrap: 'wrap',
             }}
           >
             {preview && (
               <div
                 style={{
-                  fontSize: 12,
-                  padding: '5px 12px',
+                  fontSize: isCompact ? 11 : 12,
+                  padding: isCompact ? '3px 9px' : '5px 12px',
                   borderRadius: 999,
                   background: preview.valid ? 'rgba(91,194,151,0.16)' : 'rgba(201,74,74,0.16)',
                   border: `1px solid ${preview.valid ? 'rgba(91,194,151,0.38)' : 'rgba(201,74,74,0.35)'}`,
@@ -923,15 +984,15 @@ export const GameTable: React.FC<GameTableProps> = ({
                 setSelectedIds(new Set());
               }}
               style={{
-                padding: '7px 22px',
-                fontSize: 13.5,
+                padding: isCompact ? '4px 14px' : '7px 22px',
+                fontSize: isCompact ? 11.5 : 13.5,
                 fontWeight: 600,
                 borderColor: selectedIds.size > 0 ? 'var(--accent-border)' : undefined,
                 background: selectedIds.size > 0 ? 'var(--accent-soft)' : undefined,
                 color: selectedIds.size > 0 ? 'var(--accent)' : undefined,
               }}
             >
-              <RotateCw size={14} style={{ transform: 'scaleX(-1)' }} /> 取消选择{selectedIds.size > 0 ? ` (${selectedIds.size})` : ''}
+              <RotateCw size={isCompact ? 12 : 14} style={{ transform: 'scaleX(-1)' }} /> 取消选择{selectedIds.size > 0 ? ` (${selectedIds.size})` : ''}
             </button>
           </div>
         )}
@@ -974,7 +1035,7 @@ export const GameTable: React.FC<GameTableProps> = ({
           <div
             style={{
               position: 'fixed',
-              top: 178,
+              top: isCompact ? 96 : 178,
               left: 0,
               right: 0,
               display: 'flex',
