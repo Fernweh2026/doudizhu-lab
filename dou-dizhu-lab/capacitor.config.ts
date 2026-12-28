@@ -2,7 +2,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'com.fernweh.doudizhulab',
-  appName: '斗地主改良实验台',
+  appName: '创新斗地主',
   webDir: 'dist',
   server: {
     androidScheme: 'https',

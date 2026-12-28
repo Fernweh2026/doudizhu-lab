@@ -68,15 +68,16 @@ jobs:
 
       - name: Rename APK for release
         run: |
-          cp dou-dizhu-lab/android/app/build/outputs/apk/debug/app-debug.apk doudizhu-lab-latest.apk
+          cp dou-dizhu-lab/android/app/build/outputs/apk/debug/app-debug.apk chuangxin-doudizhu.apk
 
       - name: Publish latest APK to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest-apk
-          name: 斗地主改良实验台 · 最新安卓横屏离线版 APK
+          name: 创新斗地主 · 最新安卓横屏离线版 APK
           body: |
-            100% 离线单机运行，强制横屏、无地址栏全屏沉浸体验，自带「三张扇形扑克」桌面图标。
-            直接下载下方 `doudizhu-lab-latest.apk` 发到安卓手机点击安装即可。
-          files: doudizhu-lab-latest.apk
+            应用名：**创新斗地主**，桌面图标为方案 3「三张扇形扑克（黑桃 / 红桃 / 蓝星）」。
+            100% 离线单机运行，强制横屏、无地址栏全屏沉浸体验，内置 5 套默认预设与 4 位房间码联机。
+            直接下载下方 `chuangxin-doudizhu.apk` 发到安卓手机点击安装即可。
+          files: chuangxin-doudizhu.apk
           make_latest: true
