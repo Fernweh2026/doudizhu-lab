@@ -86,4 +86,15 @@ describe('round visibility & replay reconstruction', () => {
     expect(rec.summary.scoreDeltas).toEqual(st.lastScoreDeltas);
     expect(rec.summary.baseScore).toBe(10);
   });
+
+  it('applies agreed bomb multiplier factors (four/dual=2x, five/tri=3x, quad=4x) and respects cap', async () => {
+    const { getBombMultiplierFactor, clampMultiplier } = await import('../gameEngine');
+    expect(getBombMultiplierFactor('four_bomb')).toBe(2);
+    expect(getBombMultiplierFactor('dual_joker_bomb')).toBe(2);
+    expect(getBombMultiplierFactor('five_bomb')).toBe(3);
+    expect(getBombMultiplierFactor('tri_joker_bomb')).toBe(3);
+    expect(getBombMultiplierFactor('quad_joker_bomb')).toBe(4);
+    expect(clampMultiplier(180, 128)).toBe(128);
+    expect(clampMultiplier(180, 0)).toBe(180);
+  });
 });

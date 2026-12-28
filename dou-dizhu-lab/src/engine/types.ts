@@ -1,5 +1,18 @@
 export type SuitId = 'spade' | 'heart' | 'club' | 'diamond' | 'treble' | 'joker';
 
+export type GameZoneMode = 'free' | 'series';
+export type SeriesLength = 6 | 12 | 18 | 24;
+export type TurnTimerSeconds = 0 | 15 | 20 | 30 | 45;
+export type MultiplierCap = 32 | 64 | 128 | 256 | 0; // 0 = 无封顶
+
+export interface MatchSettings {
+  mode: GameZoneMode;
+  seriesLength: SeriesLength;
+  turnTimerSeconds: TurnTimerSeconds;
+  baseScore: 1 | 5 | 10 | 20 | 50;
+  multiplierCap: MultiplierCap;
+}
+
 export type JokerKind = 'small' | 'big' | 'color';
 
 export type ThemeId = 'emerald' | 'indigo' | 'charcoal';
@@ -203,6 +216,8 @@ export interface ScoreRoundRecord {
   multiplier: number;
   springType: 'spring' | 'anti-spring' | null;
   landlordWon: boolean;
+  winnerId?: number;
+  bombCounts?: number[];
   deltas: number[];
   names: string[];
   totalsAfter: number[];
@@ -226,6 +241,7 @@ export interface TurnSnapshot {
   bidMultiplier: number;
   multiplier: number;
   baseScore: number;
+  multiplierCap: MultiplierCap;
   springType: 'spring' | 'anti-spring' | null;
   lastScoreDeltas: number[] | null;
   winnerId: number | null;

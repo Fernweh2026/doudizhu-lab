@@ -20,6 +20,27 @@ let nextBannerId = 1;
 let nextRuleChangeId = 1;
 
 export const DEFAULT_BASE_SCORE = 10;
+export const DEFAULT_MULTIPLIER_CAP = 128;
+
+export function getBombMultiplierFactor(patternType: string): number {
+  switch (patternType) {
+    case 'four_bomb':
+    case 'dual_joker_bomb':
+      return 2;
+    case 'five_bomb':
+    case 'tri_joker_bomb':
+      return 3;
+    case 'quad_joker_bomb':
+      return 4;
+    default:
+      return 1;
+  }
+}
+
+export function clampMultiplier(raw: number, cap: number): number {
+  if (cap <= 0) return raw;
+  return Math.min(cap, raw);
+}
 
 /** 判定春天/反春并计算三人零和分值变动 */
 function computeSettlement(
@@ -27,7 +48,8 @@ function computeSettlement(
   logs: LogEntry[],
   winnerId: number,
   baseScore: number,
-  currentMultiplier: number
+  currentMultiplier: number,
+  multiplierCap: number
 ): { springType: 'spring' | 'anti-spring' | null; finalMultiplier: number; deltas: number[] } {
   const landlord = players.find((p) => p.isLandlord);
   if (!landlord) {
@@ -42,7 +64,7 @@ function computeSettlement(
   if (winnerIsLandlord && farmerPlays === 0) springType = 'spring';
   else if (!winnerIsLandlord && landlordPlays <= 1) springType = 'anti-spring';
 
-  const finalMultiplier = springType ? Math.min(256, currentMultiplier * 2) : currentMultiplier;
+  const finalMultiplier = clampMultiplier(springType ? currentMultiplier * 2 : currentMultiplier, multiplierCap);
   const stake = baseScore * finalMultiplier;
   const deltas = players.map((p) => {
     if (p.isLandlord) return winnerIsLandlord ? stake * 2 : -stake * 2;
@@ -98,6 +120,7 @@ function takeSnapshot(state: GameState): TurnSnapshot {
     bidMultiplier: state.bidMultiplier,
     multiplier: state.multiplier,
     baseScore: state.baseScore,
+    multiplierCap: state.multiplierCap,
     springType: state.springType,
     lastScoreDeltas: state.lastScoreDeltas ? state.lastScoreDeltas.slice() : null,
     winnerId: state.winnerId,
@@ -148,6 +171,7 @@ export function createSetupState(deckConfig: DeckConfig, ruleConfig: RuleConfig)
     bidMultiplier: 1,
     multiplier: 1,
     baseScore: DEFAULT_BASE_SCORE,
+    multiplierCap: DEFAULT_MULTIPLIER_CAP,
     springType: null,
     lastScoreDeltas: null,
     winnerId: null,
@@ -168,7 +192,8 @@ export function dealNewGame(
   seed?: number,
   skipDealingAnim = false,
   allAi = false,
-  presetMeta?: { id: string | null; name: string }
+  presetMeta?: { id: string | null; name: string },
+  scoreConfig?: { baseScore?: number; multiplierCap?: 32 | 64 | 128 | 256 | 0 }
 ): GameState {
   const summary = summarizeDeck(deckConfig, 3);
   const { cards, rankDefs } = buildDeck(deckConfig);
@@ -223,7 +248,8 @@ export function dealNewGame(
     bidResponses: 0,
     bidMultiplier: 1,
     multiplier: 1,
-    baseScore: DEFAULT_BASE_SCORE,
+    baseScore: scoreConfig?.baseScore ?? DEFAULT_BASE_SCORE,
+    multiplierCap: scoreConfig?.multiplierCap ?? DEFAULT_MULTIPLIER_CAP,
     springType: null,
     lastScoreDeltas: null,
     winnerId: null,
@@ -415,7 +441,10 @@ export function applyPlayAction(
   const nextRound = isNewLead && state.playCount > 0 ? state.round + 1 : state.round;
   const firstBombRound =
     check.pattern.isBomb && state.firstBombRound === null ? nextRound : state.firstBombRound;
-  const nextMultiplier = check.pattern.isBomb ? Math.min(128, state.multiplier * 2) : state.multiplier;
+  const bombFactor = check.pattern.isBomb ? getBombMultiplierFactor(check.pattern.type) : 1;
+  const nextMultiplier = bombFactor > 1
+    ? clampMultiplier(state.multiplier * bombFactor, state.multiplierCap)
+    : state.multiplier;
 
   const logs = state.logs.slice();
   logs.push(
@@ -472,7 +501,14 @@ export function applyPlayAction(
   const winnerId = classicTeamStrategy.checkWinner(interim);
   if (winnerId !== null) {
     const winner = players[winnerId];
-    const settlement = computeSettlement(players, logs, winnerId, interim.baseScore, interim.multiplier);
+    const settlement = computeSettlement(
+      players,
+      logs,
+      winnerId,
+      interim.baseScore,
+      interim.multiplier,
+      interim.multiplierCap
+    );
     const springTag =
       settlement.springType === 'spring'
         ? '（春天 ×2）'

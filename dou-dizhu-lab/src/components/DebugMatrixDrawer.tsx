@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { ArrowLeft, ArrowRight, BarChart3, BookmarkPlus, Check, Copy, History, Layers, Lock, Play, RefreshCw, RotateCcw, SlidersHorizontal, Sparkles, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, BarChart3, BookmarkPlus, Check, Clock, Copy, History, Home, Layers, Lock, Play, RefreshCw, RotateCcw, SlidersHorizontal, Sparkles, Trash2, Trophy, X } from 'lucide-react';
 import { summarizeDeck } from '../engine/deck';
-import { LAB_PRESETS, LabPreset } from '../engine/presets';
+import { LabPreset } from '../engine/presets';
 import {
   BombOrderPreset,
   DeckConfig,
@@ -10,11 +10,15 @@ import {
   FourAttachMode,
   GameState,
   JokerKind,
+  MatchSettings,
+  MultiplierCap,
   QuadJokerRule,
   RuleConfig,
+  SeriesLength,
   SimStats,
   TriJokerRule,
   TripleMode,
+  TurnTimerSeconds,
 } from '../engine/types';
 import { DiscardMatrixView } from './DiscardMatrixView';
 import { SimulatorPanel } from './SimulatorPanel';
@@ -27,19 +31,30 @@ interface DebugMatrixDrawerProps {
   gameState: GameState;
   revealHands: boolean;
   simHistory: SimStats[];
+  builtinPresets: LabPreset[];
+  overriddenBuiltinIds: Set<string>;
   customPresets: LabPreset[];
-  activeCustomPresetId: string | null;
+  activePresetId: string | null;
+  matchSettings: MatchSettings;
+  sessionScores: number[];
+  sessionWins: number[];
+  sessionBombs: number[];
+  seriesRoundIndex: number;
   canReturnToGame?: boolean;
   /** 联机客机端规则面板只读，以房主设置为准 */
   rulesReadOnly?: boolean;
   onChangeDeck: (next: DeckConfig) => void;
   onChangeRules: (next: RuleConfig) => void;
+  onChangeMatchSettings: (next: MatchSettings) => void;
+  onResetScores: () => void;
   onApplyPreset: (deck: DeckConfig, rules: RuleConfig, presetId?: string | null) => void;
   onSaveCustomPreset: (name: string) => void;
-  onUpdateCustomPreset: (id: string) => void;
+  onUpdatePreset: (id: string) => void;
+  onResetBuiltinPreset: (id: string) => void;
   onDeleteCustomPreset: (id: string) => void;
   onStartGame: () => void;
   onReturnToGame?: () => void;
+  onReturnToHome?: () => void;
   onClose?: () => void;
   onAddSimResult: (stat: SimStats) => void;
   onClearSimHistory: () => void;
@@ -131,18 +146,29 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
   gameState,
   revealHands,
   simHistory,
+  builtinPresets,
+  overriddenBuiltinIds,
   customPresets,
-  activeCustomPresetId,
+  activePresetId,
+  matchSettings,
+  sessionScores,
+  sessionWins,
+  sessionBombs,
+  seriesRoundIndex,
   canReturnToGame = false,
   rulesReadOnly = false,
   onChangeDeck,
   onChangeRules,
+  onChangeMatchSettings,
+  onResetScores,
   onApplyPreset,
   onSaveCustomPreset,
-  onUpdateCustomPreset,
+  onUpdatePreset,
+  onResetBuiltinPreset,
   onDeleteCustomPreset,
   onStartGame,
   onReturnToGame,
+  onReturnToHome,
   onClose,
   onAddSimResult,
   onClearSimHistory,
@@ -667,37 +693,206 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
     setSavingPreset(false);
   };
 
-  const activePreset = activeCustomPresetId
-    ? customPresets.find((p) => p.id === activeCustomPresetId) ?? null
+  const allPresets = [...builtinPresets, ...customPresets];
+  const activePreset = activePresetId
+    ? allPresets.find((p) => p.id === activePresetId) ?? null
     : null;
+  const isActiveBuiltinOverridden = activePreset ? overriddenBuiltinIds.has(activePreset.id) : false;
   const isActiveDirty = activePreset
     ? JSON.stringify(activePreset.deck) !== JSON.stringify(deckConfig) ||
       JSON.stringify(activePreset.rules) !== JSON.stringify(ruleConfig)
     : false;
 
+  const patchSettings = (patch: Partial<MatchSettings>) => {
+    if (rulesReadOnly) return;
+    onChangeMatchSettings({ ...matchSettings, ...patch });
+  };
+
+  const globalSettingsSection = (
+    <div
+      style={{
+        padding: 12,
+        borderRadius: 14,
+        background: 'rgba(255,255,255,0.035)',
+        border: '1px solid var(--accent-border)',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 10,
+      }}
+    >
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600, color: 'var(--accent)' }}>
+          <Clock size={14} /> 全局设置与积分
+        </span>
+        <span style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
+          {matchSettings.mode === 'free'
+            ? '自由模式（无积分/无限时）'
+            : `定局 第 ${Math.min(seriesRoundIndex, matchSettings.seriesLength)}/${matchSettings.seriesLength} 局`}
+        </span>
+      </div>
+
+      {/* 模式与局数 */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+        <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>模式与局数（单机与联机统一）</div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+          <button
+            type="button"
+            disabled={rulesReadOnly}
+            className={`lab-chip ${matchSettings.mode === 'free' ? 'active' : ''}`}
+            onClick={() => patchSettings({ mode: 'free', turnTimerSeconds: 0 })}
+          >
+            自由
+          </button>
+          {([6, 12, 18, 24] as SeriesLength[]).map((len) => (
+            <button
+              key={len}
+              type="button"
+              disabled={rulesReadOnly}
+              className={`lab-chip ${matchSettings.mode === 'series' && matchSettings.seriesLength === len ? 'active' : ''}`}
+              style={{ fontFamily: 'var(--font-mono)' }}
+              onClick={() =>
+                patchSettings({
+                  mode: 'series',
+                  seriesLength: len,
+                  turnTimerSeconds: matchSettings.turnTimerSeconds === 0 ? 20 : matchSettings.turnTimerSeconds,
+                })
+              }
+            >
+              {len}局
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* 打牌倒计时 */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>打牌时间倒计时</span>
+          <span style={{ fontSize: 10, color: 'var(--text-dim)' }}>地主首手自动 +5s</span>
+        </div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+          {([0, 15, 20, 30, 45] as TurnTimerSeconds[]).map((sec) => (
+            <button
+              key={sec}
+              type="button"
+              disabled={rulesReadOnly}
+              className={`lab-chip ${matchSettings.turnTimerSeconds === sec ? 'active' : ''}`}
+              style={{ fontFamily: 'var(--font-mono)' }}
+              onClick={() => patchSettings({ turnTimerSeconds: sec })}
+            >
+              {sec === 0 ? '不限时' : `${sec}s`}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* 基数 & 封顶倍数 */}
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <span style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>积分基数</span>
+          <select
+            className="lab-select"
+            disabled={rulesReadOnly}
+            value={matchSettings.baseScore}
+            onChange={(e) => patchSettings({ baseScore: Number(e.target.value) as MatchSettings['baseScore'] })}
+          >
+            {[1, 5, 10, 20, 50].map((v) => (
+              <option key={v} value={v}>基数 {v}</option>
+            ))}
+          </select>
+        </div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <span style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>封顶倍数</span>
+          <select
+            className="lab-select"
+            disabled={rulesReadOnly}
+            value={matchSettings.multiplierCap}
+            onChange={(e) => patchSettings({ multiplierCap: Number(e.target.value) as MultiplierCap })}
+          >
+            <option value={32}>32 倍封顶</option>
+            <option value={64}>64 倍封顶</option>
+            <option value={128}>128 倍封顶</option>
+            <option value={256}>256 倍封顶</option>
+            <option value={0}>无封顶</option>
+          </select>
+        </div>
+      </div>
+
+      <div style={{ fontSize: 10, color: 'var(--text-dim)', lineHeight: 1.45 }}>
+        倍率规则：四炸 / 双王炸 / 春天·反春 <strong style={{ color: 'var(--text-muted)' }}>×2</strong> · 五炸 / 三王炸 <strong style={{ color: 'var(--text-muted)' }}>×3</strong> · 四王炸 <strong style={{ color: 'var(--text-muted)' }}>×4</strong>
+      </div>
+
+      {/* 当前积分概况 */}
+      {matchSettings.mode === 'series' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingTop: 6, borderTop: '1px solid rgba(255,255,255,0.08)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <span style={{ fontSize: 11, color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+              <Trophy size={11} color="#ffd166" /> 当前场积分
+            </span>
+            {!rulesReadOnly && (
+              <button className="btn-danger" style={{ padding: '2px 8px', fontSize: 10.5 }} onClick={onResetScores}>
+                <Trash2 size={10} /> 清零
+              </button>
+            )}
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6 }}>
+            {gameState.players.map((p, idx) => {
+              const sc = sessionScores[idx] ?? 0;
+              return (
+                <div
+                  key={p.id}
+                  style={{
+                    padding: '6px 6px',
+                    borderRadius: 9,
+                    background: 'rgba(255,255,255,0.04)',
+                    textAlign: 'center',
+                  }}
+                >
+                  <div style={{ fontSize: 10, color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    {p.name.replace(/^.*?·\s*/, '')}
+                  </div>
+                  <div style={{ fontFamily: 'var(--font-mono)', fontSize: 13.5, fontWeight: 800, color: sc < 0 ? '#e59f9f' : '#ffd166' }}>
+                    {sc > 0 ? `+${sc}` : sc}
+                  </div>
+                  <div style={{ fontSize: 9.5, color: 'var(--text-dim)', fontFamily: 'var(--font-mono)' }}>
+                    {sessionWins[idx] ?? 0}胜 · {sessionBombs[idx] ?? 0}炸
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+
   const presetBar = (
     <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
-      {LAB_PRESETS.map((p) => {
-        const isBuiltinActive =
-          !activeCustomPresetId &&
-          JSON.stringify(p.deck) === JSON.stringify(deckConfig) &&
-          JSON.stringify(p.rules) === JSON.stringify(ruleConfig);
+      {builtinPresets.map((p) => {
+        const isCurrent = p.id === activePresetId;
+        const isOverridden = overriddenBuiltinIds.has(p.id);
         return (
           <button
             key={p.id}
-            className={`lab-chip ${isBuiltinActive ? 'active' : ''}`}
-            title={p.description}
-            onClick={() => onApplyPreset(p.deck, p.rules, null)}
+            className={`lab-chip ${isCurrent ? 'active' : ''}`}
+            style={{
+              borderColor: isCurrent && isActiveDirty ? 'rgba(246, 195, 125, 0.78)' : undefined,
+            }}
+            title={`${p.description}${isOverridden ? '（已自定义修订）' : ''}${isCurrent && isActiveDirty ? ' · 有未保存改动' : ''}`}
+            onClick={() => onApplyPreset(p.deck, p.rules, p.id)}
           >
             <Sparkles size={11} />
-            <span>{p.name}</span>
+            <span>
+              {p.name}
+              {isCurrent && isActiveDirty ? ' •' : isOverridden ? ' *' : ''}
+            </span>
             <span style={{ fontSize: 10, opacity: 0.72, fontFamily: 'var(--font-mono)' }}>{p.badge}</span>
           </button>
         );
       })}
 
       {customPresets.map((p) => {
-        const isCurrent = p.id === activeCustomPresetId;
+        const isCurrent = p.id === activePresetId;
         return (
           <div
             key={p.id}
@@ -757,16 +952,27 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
         );
       })}
 
-      {/* 修订当前选中的自定义搭配（原地覆盖保存，不用重写名称） */}
+      {/* 修订当前选中的预设（默认 5 套预设和自定义搭配均支持原地覆盖更新） */}
       {activePreset && isActiveDirty && (
         <button
           className="btn-primary"
           style={{ padding: '4px 10px', fontSize: 11.5, gap: 4 }}
-          onClick={() => onUpdateCustomPreset(activePreset.id)}
+          onClick={() => onUpdatePreset(activePreset.id)}
           title={`用当前参数覆盖更新「${activePreset.name}」`}
         >
           <RefreshCw size={11} />
           <span>更新「{activePreset.name}」</span>
+        </button>
+      )}
+      {activePreset && isActiveBuiltinOverridden && (
+        <button
+          className="lab-chip"
+          style={{ fontSize: 10.5, borderColor: 'rgba(255,255,255,0.2)', color: 'var(--text-muted)' }}
+          onClick={() => onResetBuiltinPreset(activePreset.id)}
+          title={`将「${activePreset.name}」恢复为出厂默认参数`}
+        >
+          <RotateCcw size={10} />
+          <span>恢复默认</span>
         </button>
       )}
 
@@ -899,6 +1105,16 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
               {presetBar}
+              {onReturnToHome && (
+                <button
+                  className="btn-glass"
+                  style={{ padding: '6px 12px', fontSize: 12 }}
+                  onClick={onReturnToHome}
+                  title="返回游戏选区"
+                >
+                  <Home size={13} /> 返回选区
+                </button>
+              )}
               {canReturnToGame && onReturnToGame && (
                 <button
                   className="btn-glass"
@@ -912,18 +1128,27 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
             </div>
           </div>
 
-          {/* 纵横双栏主体 */}
+          {/* 纵横双栏主体 + 全局设置 */}
           <div
             style={{
-              padding: '18px 24px',
+              padding: '16px 24px',
               overflowY: 'auto',
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))',
-              gap: 22,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 16,
             }}
           >
-            {verticalAxis}
-            {horizontalAxis}
+            {globalSettingsSection}
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))',
+                gap: 22,
+              }}
+            >
+              {verticalAxis}
+              {horizontalAxis}
+            </div>
           </div>
 
           {/* 底部启动栏 */}
@@ -1035,11 +1260,25 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
                   color: 'var(--accent)',
                 }}
               >
-                联机模式：牌库与出牌规则均以房主设置为准，当前为只读查看。
+                联机模式：牌库、出牌规则与全局设置均以房主为准，当前为只读查看。
               </div>
             ) : (
               presetBar
             )}
+            {globalSettingsSection}
+            {onReturnToHome && (
+              <button
+                className="btn-glass"
+                style={{ width: '100%', padding: '7px 12px', fontSize: 12 }}
+                onClick={() => {
+                  onClose?.();
+                  onReturnToHome();
+                }}
+              >
+                <Home size={13} /> 返回游戏选区
+              </button>
+            )}
+            <div style={{ height: 1, background: 'rgba(255,255,255,0.08)' }} />
             {horizontalAxis}
             <div style={{ height: 1, background: 'rgba(255,255,255,0.08)' }} />
             {verticalAxis}

@@ -3,6 +3,7 @@ import { Capacitor } from '@capacitor/core';
 import { decideAiBid, decideAiPlay } from './ai/aiPlayer';
 import { DebugMatrixDrawer } from './components/DebugMatrixDrawer';
 import { GameTable } from './components/GameTable';
+import { HomeZoneModal } from './components/HomeZoneModal';
 import { MultiplayerModal } from './components/MultiplayerModal';
 import { ReplayModal } from './components/ReplayModal';
 import { summarizeDeck } from './engine/deck';
@@ -19,7 +20,7 @@ import {
   updateRulesLive,
 } from './engine/gameEngine';
 import { CLASSIC_DECK, CLASSIC_RULES, LAB_PRESETS, LabPreset } from './engine/presets';
-import { Card, DeckConfig, GameState, MatchAction, MatchRecord, RuleConfig, ScoreRoundRecord, SimStats, ThemeId } from './engine/types';
+import { Card, DeckConfig, GameState, MatchAction, MatchRecord, MatchSettings, RuleConfig, ScoreRoundRecord, SeriesLength, SimStats, ThemeId } from './engine/types';
 import { deleteMatchRecord, loadMatchRecords, saveMatchRecord } from './utils/matchStore';
 import { generateRoomCode, NetMessage, RoomGuest, RoomHost, SeatInfo } from './utils/multiplayer';
 import {
@@ -37,25 +38,88 @@ import {
 const THEMES: ThemeId[] = ['emerald', 'indigo', 'charcoal'];
 const MUSIC_STYLES: MusicStyle[] = ['off', 'gothic', 'garden', 'happy'];
 const CUSTOM_PRESETS_KEY = 'ddz-lab-custom-presets-v1';
+const BUILTIN_OVERRIDES_KEY = 'ddz-lab-builtin-overrides-v1';
+const MATCH_SETTINGS_KEY = 'ddz-lab-settings-v1';
 const SCORES_STORAGE_KEY = 'ddz-lab-scores-v1';
+
+const DEFAULT_MATCH_SETTINGS: MatchSettings = {
+  mode: 'free',
+  seriesLength: 6,
+  turnTimerSeconds: 0,
+  baseScore: 10,
+  multiplierCap: 128,
+};
+
+type BuiltinOverrides = Record<string, { deck: DeckConfig; rules: RuleConfig }>;
+
+function loadBuiltinOverrides(): BuiltinOverrides {
+  try {
+    const raw = window.localStorage.getItem(BUILTIN_OVERRIDES_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return {};
+    const out: BuiltinOverrides = {};
+    Object.entries(parsed).forEach(([k, v]) => {
+      const entry = v as { deck?: DeckConfig; rules?: RuleConfig };
+      if (entry?.deck && entry?.rules) {
+        out[k] = {
+          deck: { ...CLASSIC_DECK, ...entry.deck },
+          rules: { ...CLASSIC_RULES, ...entry.rules },
+        };
+      }
+    });
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function loadMatchSettings(): MatchSettings {
+  try {
+    const raw = window.localStorage.getItem(MATCH_SETTINGS_KEY);
+    if (!raw) return DEFAULT_MATCH_SETTINGS;
+    return { ...DEFAULT_MATCH_SETTINGS, ...JSON.parse(raw) };
+  } catch {
+    return DEFAULT_MATCH_SETTINGS;
+  }
+}
 
 interface StoredScores {
   totals: [number, number, number];
+  wins: [number, number, number];
+  bombs: [number, number, number];
+  seriesRoundIndex: number;
   history: ScoreRoundRecord[];
+}
+
+function emptyScores(): StoredScores {
+  return {
+    totals: [0, 0, 0],
+    wins: [0, 0, 0],
+    bombs: [0, 0, 0],
+    seriesRoundIndex: 0,
+    history: [],
+  };
 }
 
 function loadStoredScores(): StoredScores {
   try {
     const raw = window.localStorage.getItem(SCORES_STORAGE_KEY);
-    if (!raw) return { totals: [0, 0, 0], history: [] };
+    if (!raw) return emptyScores();
     const parsed = JSON.parse(raw);
-    const totals: [number, number, number] = Array.isArray(parsed?.totals) && parsed.totals.length === 3
-      ? [Number(parsed.totals[0]) || 0, Number(parsed.totals[1]) || 0, Number(parsed.totals[2]) || 0]
-      : [0, 0, 0];
-    const history: ScoreRoundRecord[] = Array.isArray(parsed?.history) ? parsed.history.slice(0, 200) : [];
-    return { totals, history };
+    const toTri = (arr: unknown): [number, number, number] =>
+      Array.isArray(arr) && arr.length === 3
+        ? [Number(arr[0]) || 0, Number(arr[1]) || 0, Number(arr[2]) || 0]
+        : [0, 0, 0];
+    return {
+      totals: toTri(parsed?.totals),
+      wins: toTri(parsed?.wins),
+      bombs: toTri(parsed?.bombs),
+      seriesRoundIndex: Number(parsed?.seriesRoundIndex) || 0,
+      history: Array.isArray(parsed?.history) ? parsed.history.slice(0, 200) : [],
+    };
   } catch {
-    return { totals: [0, 0, 0], history: [] };
+    return emptyScores();
   }
 }
 
@@ -90,12 +154,15 @@ function loadCustomPresets(): LabPreset[] {
 export const App: React.FC = () => {
   const [deckConfig, setDeckConfig] = useState<DeckConfig>(CLASSIC_DECK);
   const [ruleConfig, setRuleConfig] = useState<RuleConfig>(CLASSIC_RULES);
+  const [builtinOverrides, setBuiltinOverrides] = useState<BuiltinOverrides>(loadBuiltinOverrides);
   const [customPresets, setCustomPresets] = useState<LabPreset[]>(loadCustomPresets);
-  const [activeCustomPresetId, setActiveCustomPresetId] = useState<string | null>(null);
+  const [activePresetId, setActivePresetId] = useState<string | null>(LAB_PRESETS[0].id);
+  const [matchSettings, setMatchSettings] = useState<MatchSettings>(loadMatchSettings);
   const [gameState, setGameState] = useState<GameState>(() =>
     createSetupState(CLASSIC_DECK, CLASSIC_RULES)
   );
-  const [showSetup, setShowSetup] = useState(true);
+  const [showHome, setShowHome] = useState(true);
+  const [showSetup, setShowSetup] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [revealHands, setRevealHands] = useState(false);
   const [theme, setTheme] = useState<ThemeId>('emerald');
@@ -261,11 +328,14 @@ export const App: React.FC = () => {
             setMultiSeats(msg.seats);
             setDeckConfig(msg.deckConfig);
             setRuleConfig(msg.ruleConfig);
+            if (msg.matchSettings) setMatchSettings(msg.matchSettings);
           } else if (msg.type === 'START_GAME') {
             setDeckConfig(msg.deckConfig);
             setRuleConfig(msg.ruleConfig);
+            if (msg.matchSettings) setMatchSettings(msg.matchSettings);
             setMultiSeats(msg.seats);
             setMultiModalOpen(false);
+            setShowHome(false);
             setShowSetup(false);
             setDrawerOpen(false);
             setRevealHands(false);
@@ -273,20 +343,35 @@ export const App: React.FC = () => {
               setStoredScores((prev) => ({
                 ...prev,
                 totals: [msg.sessionScores![0], msg.sessionScores![1], msg.sessionScores![2]],
+                seriesRoundIndex: msg.seriesRoundIndex ?? prev.seriesRoundIndex,
               }));
             }
-            const dealt = dealNewGame(msg.deckConfig, msg.ruleConfig, msg.dealSeed, false, false, {
-              id: msg.presetId,
-              name: msg.presetName,
-            });
+            const dealt = dealNewGame(
+              msg.deckConfig,
+              msg.ruleConfig,
+              msg.dealSeed,
+              false,
+              false,
+              { id: msg.presetId, name: msg.presetName },
+              msg.matchSettings
+                ? { baseScore: msg.matchSettings.baseScore, multiplierCap: msg.matchSettings.multiplierCap }
+                : undefined
+            );
             dealt.players = dealt.players.map((p, idx) => ({
               ...p,
               name: msg.seats[idx]?.name ?? p.name,
               isHuman: !msg.seats[idx]?.isAi,
             }));
             setGameState(dealt);
+          } else if (msg.type === 'SETTINGS_UPDATE') {
+            setMatchSettings(msg.matchSettings);
+            setGameState((prev) => ({
+              ...prev,
+              baseScore: msg.matchSettings.baseScore,
+              multiplierCap: msg.matchSettings.multiplierCap,
+            }));
           } else if (msg.type === 'SCORE_RESET') {
-            setStoredScores({ totals: [0, 0, 0], history: [] });
+            setStoredScores(emptyScores());
           } else if (msg.type === 'ACTION') {
             applyRemoteAction(msg.action);
           } else if (msg.type === 'RULE_UPDATE') {
@@ -331,7 +416,7 @@ export const App: React.FC = () => {
     refreshMatchList();
   }, [refreshMatchList]);
 
-  // 对局自然结束时自动静默保存轻量化记录 + 累加多局积分战绩
+  // 对局自然结束时自动静默保存轻量化记录；仅定局模式累加本场积分/胜场/炸弹
   useEffect(() => {
     if (replayRecord) return;
     if (gameState.phase !== 'finished' || gameState.winnerId === null) return;
@@ -341,14 +426,25 @@ export const App: React.FC = () => {
       const rec = buildMatchRecord(gameState);
       saveMatchRecord(rec).then(() => refreshMatchList());
     }
-    if (gameState.lastScoreDeltas && !scoredKeysRef.current.has(key)) {
+    if (matchSettings.mode === 'series' && gameState.lastScoreDeltas && !scoredKeysRef.current.has(key)) {
       scoredKeysRef.current.add(key);
       const deltas = gameState.lastScoreDeltas;
+      const bombCounts = gameState.players.map((p) => p.bombsUsed);
       setStoredScores((prev) => {
         const nextTotals: [number, number, number] = [
           prev.totals[0] + (deltas[0] ?? 0),
           prev.totals[1] + (deltas[1] ?? 0),
           prev.totals[2] + (deltas[2] ?? 0),
+        ];
+        const nextWins: [number, number, number] = [
+          prev.wins[0] + ((deltas[0] ?? 0) > 0 ? 1 : 0),
+          prev.wins[1] + ((deltas[1] ?? 0) > 0 ? 1 : 0),
+          prev.wins[2] + ((deltas[2] ?? 0) > 0 ? 1 : 0),
+        ];
+        const nextBombs: [number, number, number] = [
+          prev.bombs[0] + (bombCounts[0] ?? 0),
+          prev.bombs[1] + (bombCounts[1] ?? 0),
+          prev.bombs[2] + (bombCounts[2] ?? 0),
         ];
         const entry: ScoreRoundRecord = {
           id: `sc-${Date.now()}-${gameState.dealSeed}`,
@@ -358,17 +454,22 @@ export const App: React.FC = () => {
           multiplier: gameState.multiplier,
           springType: gameState.springType,
           landlordWon: Boolean(gameState.players[gameState.winnerId!]?.isLandlord),
+          winnerId: gameState.winnerId!,
+          bombCounts,
           deltas: deltas.slice(),
           names: gameState.players.map((p) => p.name.replace(/^.*?·\s*/, '')),
           totalsAfter: nextTotals.slice(),
         };
         return {
           totals: nextTotals,
+          wins: nextWins,
+          bombs: nextBombs,
+          seriesRoundIndex: prev.seriesRoundIndex + 1,
           history: [entry, ...prev.history].slice(0, 200),
         };
       });
     }
-  }, [gameState, replayRecord, refreshMatchList]);
+  }, [gameState, matchSettings.mode, replayRecord, refreshMatchList]);
 
   useEffect(() => {
     try {
@@ -378,10 +479,39 @@ export const App: React.FC = () => {
     }
   }, [storedScores]);
 
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(BUILTIN_OVERRIDES_KEY, JSON.stringify(builtinOverrides));
+    } catch {
+      // ignore
+    }
+  }, [builtinOverrides]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(MATCH_SETTINGS_KEY, JSON.stringify(matchSettings));
+    } catch {
+      // ignore
+    }
+  }, [matchSettings]);
+
   const handleResetScores = useCallback(() => {
-    setStoredScores({ totals: [0, 0, 0], history: [] });
+    setStoredScores(emptyScores());
     if (multiModeRef.current === 'host') {
       hostRef.current?.broadcast({ type: 'SCORE_RESET' });
+    }
+  }, []);
+
+  const handleChangeMatchSettings = useCallback((next: MatchSettings) => {
+    if (multiModeRef.current === 'guest') return;
+    setMatchSettings(next);
+    setGameState((prev) => ({
+      ...prev,
+      baseScore: next.baseScore,
+      multiplierCap: next.multiplierCap,
+    }));
+    if (multiModeRef.current === 'host') {
+      hostRef.current?.broadcast({ type: 'SETTINGS_UPDATE', matchSettings: next });
     }
   }, []);
 
@@ -395,6 +525,7 @@ export const App: React.FC = () => {
   const handleEnterReplay = useCallback(
     (record: MatchRecord) => {
       setReplayModalOpen(false);
+      setShowHome(false);
       setShowSetup(false);
       setRevealHands(true);
       setReplayRecord(record);
@@ -467,28 +598,76 @@ export const App: React.FC = () => {
     [deckConfig, ruleConfig]
   );
 
+  const effectiveBuiltinPresets: LabPreset[] = React.useMemo(
+    () =>
+      LAB_PRESETS.map((p) => {
+        const ov = builtinOverrides[p.id];
+        if (!ov) return p;
+        const sum = summarizeDeck(ov.deck, 3);
+        return {
+          ...p,
+          badge: `${sum.totalCards} 张`,
+          deck: ov.deck,
+          rules: ov.rules,
+        };
+      }),
+    [builtinOverrides]
+  );
+  const overriddenBuiltinIds = React.useMemo(
+    () => new Set(Object.keys(builtinOverrides)),
+    [builtinOverrides]
+  );
+
   const handleSaveCustomPreset = useCallback(
     (name: string) => {
       const id = `custom-${Date.now()}`;
       const item = buildPresetPayload(id, name);
       setCustomPresets((prev) => [...prev, item]);
-      setActiveCustomPresetId(id);
+      setActivePresetId(id);
     },
     [buildPresetPayload]
   );
 
-  const handleUpdateCustomPreset = useCallback(
+  const handleUpdatePreset = useCallback(
     (id: string) => {
-      setCustomPresets((prev) =>
-        prev.map((p) => (p.id === id ? buildPresetPayload(p.id, p.name) : p))
-      );
+      const isBuiltin = LAB_PRESETS.some((p) => p.id === id);
+      if (isBuiltin) {
+        setBuiltinOverrides((prev) => ({
+          ...prev,
+          [id]: {
+            deck: {
+              ...deckConfig,
+              extraFaceNames: [...deckConfig.extraFaceNames],
+              jokerOrder: [...deckConfig.jokerOrder],
+            },
+            rules: { ...ruleConfig },
+          },
+        }));
+      } else {
+        setCustomPresets((prev) =>
+          prev.map((p) => (p.id === id ? buildPresetPayload(p.id, p.name) : p))
+        );
+      }
     },
-    [buildPresetPayload]
+    [deckConfig, ruleConfig, buildPresetPayload]
   );
+
+  const handleResetBuiltinPreset = useCallback((id: string) => {
+    const orig = LAB_PRESETS.find((p) => p.id === id);
+    if (!orig) return;
+    setBuiltinOverrides((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    setDeckConfig(orig.deck);
+    setRuleConfig(orig.rules);
+    setGameState((prev) => updateRulesLive(prev, orig.rules));
+  }, []);
 
   const handleDeleteCustomPreset = useCallback((id: string) => {
     setCustomPresets((prev) => prev.filter((p) => p.id !== id));
-    setActiveCustomPresetId((cur) => (cur === id ? null : cur));
+    setActivePresetId((cur) => (cur === id ? null : cur));
   }, []);
 
   const handleChangeDeck = useCallback((next: DeckConfig) => {
@@ -517,51 +696,98 @@ export const App: React.FC = () => {
     if (multiModeRef.current === 'guest') return;
     setDeckConfig(deck);
     setRuleConfig(rules);
-    setActiveCustomPresetId(presetId);
+    setActivePresetId(presetId);
     setGameState((prev) => updateRulesLive(prev, rules));
     if (multiModeRef.current === 'host') {
       hostRef.current?.broadcast({ type: 'RULE_UPDATE', rules });
     }
   }, []);
 
-  const handleStartGame = useCallback(() => {
-    handleExitReplay();
-    setShowSetup(false);
-    setDrawerOpen(false);
-    setMultiModalOpen(false);
-    const activePresetName = activeCustomPresetId
-      ? customPresets.find((p) => p.id === activeCustomPresetId)?.name ?? '自定义搭配'
-      : JSON.stringify(deckConfig) === JSON.stringify(CLASSIC_DECK) &&
-        JSON.stringify(ruleConfig) === JSON.stringify(CLASSIC_RULES)
-      ? '经典原版'
-      : '未命名搭配';
-    const seed = Math.floor(Math.random() * 1_000_000);
-    const dealt = dealNewGame(deckConfig, ruleConfig, seed, false, false, {
-      id: activeCustomPresetId,
-      name: activePresetName,
-    });
-
-    if (multiModeRef.current === 'host' && hostRef.current) {
-      setRevealHands(false);
-      const seats = hostRef.current.getSeats();
-      dealt.players = dealt.players.map((p, idx) => ({
-        ...p,
-        name: seats[idx]?.name ?? p.name,
-        isHuman: !seats[idx]?.isAi,
-      }));
-      hostRef.current.broadcast({
-        type: 'START_GAME',
+  const startDealWithScores = useCallback(
+    (scoresSnapshot: StoredScores, settingsSnapshot: MatchSettings) => {
+      handleExitReplay();
+      setShowHome(false);
+      setShowSetup(false);
+      setDrawerOpen(false);
+      setMultiModalOpen(false);
+      const found = [...effectiveBuiltinPresets, ...customPresets].find((p) => p.id === activePresetId);
+      const name = found?.name ?? '未命名搭配';
+      const seed = Math.floor(Math.random() * 1_000_000);
+      const dealt = dealNewGame(
         deckConfig,
         ruleConfig,
-        dealSeed: seed,
-        seats,
-        presetId: activeCustomPresetId,
-        presetName: activePresetName,
-        sessionScores: storedScores.totals.slice(),
-      });
+        seed,
+        false,
+        false,
+        { id: activePresetId, name },
+        { baseScore: settingsSnapshot.baseScore, multiplierCap: settingsSnapshot.multiplierCap }
+      );
+
+      if (multiModeRef.current === 'host' && hostRef.current) {
+        setRevealHands(false);
+        const seats = hostRef.current.getSeats();
+        dealt.players = dealt.players.map((p, idx) => ({
+          ...p,
+          name: seats[idx]?.name ?? p.name,
+          isHuman: !seats[idx]?.isAi,
+        }));
+        hostRef.current.broadcast({
+          type: 'START_GAME',
+          deckConfig,
+          ruleConfig,
+          dealSeed: seed,
+          seats,
+          presetId: activePresetId,
+          presetName: name,
+          sessionScores: scoresSnapshot.totals.slice(),
+          seriesRoundIndex: scoresSnapshot.seriesRoundIndex,
+          matchSettings: settingsSnapshot,
+        });
+      }
+      setGameState(dealt);
+    },
+    [deckConfig, ruleConfig, activePresetId, effectiveBuiltinPresets, customPresets, handleExitReplay]
+  );
+
+  const handleStartGame = useCallback(() => {
+    startDealWithScores(storedScores, matchSettings);
+  }, [startDealWithScores, storedScores, matchSettings]);
+
+  const handleStartNewSeries = useCallback(() => {
+    const fresh = emptyScores();
+    setStoredScores(fresh);
+    if (multiModeRef.current === 'host') {
+      hostRef.current?.broadcast({ type: 'SCORE_RESET' });
     }
-    setGameState(dealt);
-  }, [deckConfig, ruleConfig, activeCustomPresetId, customPresets, storedScores.totals, handleExitReplay]);
+    startDealWithScores(fresh, matchSettings);
+  }, [startDealWithScores, matchSettings]);
+
+  const handleSelectSoloSeries = useCallback(
+    (length: SeriesLength) => {
+      const nextSettings: MatchSettings = {
+        ...matchSettings,
+        mode: 'series',
+        seriesLength: length,
+        turnTimerSeconds: matchSettings.turnTimerSeconds === 0 ? 20 : matchSettings.turnTimerSeconds,
+      };
+      setMatchSettings(nextSettings);
+      setStoredScores(emptyScores());
+      setShowHome(false);
+      setShowSetup(true);
+    },
+    [matchSettings]
+  );
+
+  const handleSelectFreeLab = useCallback(() => {
+    const nextSettings: MatchSettings = {
+      ...matchSettings,
+      mode: 'free',
+      turnTimerSeconds: 0,
+    };
+    setMatchSettings(nextSettings);
+    setShowHome(false);
+    setShowSetup(true);
+  }, [matchSettings]);
 
   const handleFinishDealing = useCallback(() => {
     setGameState((prev) => finishDealingAnimation(prev));
@@ -717,10 +943,25 @@ export const App: React.FC = () => {
         isMultiplayer={multiMode !== 'idle'}
         isGuest={multiMode === 'guest'}
         isNativeApp={isNativeApp}
+        matchSettings={matchSettings}
+        seriesRoundIndex={storedScores.seriesRoundIndex}
+        seriesComplete={
+          matchSettings.mode === 'series' &&
+          gameState.phase === 'finished' &&
+          storedScores.seriesRoundIndex >= matchSettings.seriesLength
+        }
         sessionScores={storedScores.totals}
+        sessionWins={storedScores.wins}
+        sessionBombs={storedScores.bombs}
         scoreHistory={storedScores.history}
         onTrackerOpenRef={trackerOpenSetterRef}
         onResetScores={handleResetScores}
+        onStartNewSeries={handleStartNewSeries}
+        onReturnToHome={() => {
+          setDrawerOpen(false);
+          setShowSetup(false);
+          setShowHome(true);
+        }}
         replayControl={
           replayRecord
             ? {
@@ -764,7 +1005,28 @@ export const App: React.FC = () => {
         onPass={handlePass}
       />
 
-      {showSetup && (
+      {showHome && (
+        <HomeZoneModal
+          theme={theme}
+          defaultSeriesLength={matchSettings.seriesLength}
+          onCycleTheme={() => setTheme((t) => THEMES[(THEMES.indexOf(t) + 1) % THEMES.length])}
+          onSelectSoloSeries={handleSelectSoloSeries}
+          onSelectFreeLab={handleSelectFreeLab}
+          onSelectMultiplayer={() => {
+            setShowHome(false);
+            setShowSetup(true);
+            setMultiModalOpen(true);
+          }}
+          onOpenReplay={() => {
+            refreshMatchList();
+            setReplayModalOpen(true);
+          }}
+          canReturnToGame={gameState.phase !== 'setup'}
+          onReturnToGame={() => setShowHome(false)}
+        />
+      )}
+
+      {!showHome && showSetup && (
         <DebugMatrixDrawer
           mode="setup"
           deckConfig={deckConfig}
@@ -772,24 +1034,38 @@ export const App: React.FC = () => {
           gameState={gameState}
           revealHands={revealHands}
           simHistory={simHistory}
+          builtinPresets={effectiveBuiltinPresets}
+          overriddenBuiltinIds={overriddenBuiltinIds}
           customPresets={customPresets}
-          activeCustomPresetId={activeCustomPresetId}
+          activePresetId={activePresetId}
+          matchSettings={matchSettings}
+          sessionScores={storedScores.totals}
+          sessionWins={storedScores.wins}
+          sessionBombs={storedScores.bombs}
+          seriesRoundIndex={storedScores.seriesRoundIndex}
           canReturnToGame={gameState.phase !== 'setup'}
           rulesReadOnly={multiMode === 'guest'}
           onChangeDeck={handleChangeDeck}
           onChangeRules={handleChangeRules}
+          onChangeMatchSettings={handleChangeMatchSettings}
+          onResetScores={handleResetScores}
           onApplyPreset={handleApplyPreset}
           onSaveCustomPreset={handleSaveCustomPreset}
-          onUpdateCustomPreset={handleUpdateCustomPreset}
+          onUpdatePreset={handleUpdatePreset}
+          onResetBuiltinPreset={handleResetBuiltinPreset}
           onDeleteCustomPreset={handleDeleteCustomPreset}
           onStartGame={handleStartGame}
           onReturnToGame={() => setShowSetup(false)}
+          onReturnToHome={() => {
+            setShowSetup(false);
+            setShowHome(true);
+          }}
           onAddSimResult={(s) => setSimHistory((h) => [s, ...h].slice(0, 12))}
           onClearSimHistory={() => setSimHistory([])}
         />
       )}
 
-      {!showSetup && drawerOpen && (
+      {!showHome && !showSetup && drawerOpen && (
         <DebugMatrixDrawer
           mode="drawer"
           deckConfig={replayRecord ? replayRecord.deckConfig : deckConfig}
@@ -797,17 +1073,31 @@ export const App: React.FC = () => {
           gameState={displayState}
           revealHands={revealHands}
           simHistory={simHistory}
+          builtinPresets={effectiveBuiltinPresets}
+          overriddenBuiltinIds={overriddenBuiltinIds}
           customPresets={customPresets}
-          activeCustomPresetId={replayRecord ? null : activeCustomPresetId}
+          activePresetId={replayRecord ? null : activePresetId}
+          matchSettings={matchSettings}
+          sessionScores={storedScores.totals}
+          sessionWins={storedScores.wins}
+          sessionBombs={storedScores.bombs}
+          seriesRoundIndex={storedScores.seriesRoundIndex}
           rulesReadOnly={multiMode === 'guest'}
           onChangeDeck={handleChangeDeck}
           onChangeRules={handleChangeRules}
+          onChangeMatchSettings={handleChangeMatchSettings}
+          onResetScores={handleResetScores}
           onApplyPreset={handleApplyPreset}
           onSaveCustomPreset={handleSaveCustomPreset}
-          onUpdateCustomPreset={handleUpdateCustomPreset}
+          onUpdatePreset={handleUpdatePreset}
+          onResetBuiltinPreset={handleResetBuiltinPreset}
           onDeleteCustomPreset={handleDeleteCustomPreset}
           onStartGame={handleStartGame}
           onClose={() => setDrawerOpen(false)}
+          onReturnToHome={() => {
+            setDrawerOpen(false);
+            setShowHome(true);
+          }}
           onAddSimResult={(s) => setSimHistory((h) => [s, ...h].slice(0, 12))}
           onClearSimHistory={() => setSimHistory([])}
         />

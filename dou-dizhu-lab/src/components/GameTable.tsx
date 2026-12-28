@@ -3,10 +3,12 @@ import { AnimatePresence, motion } from 'framer-motion';
 import {
   ChevronLeft,
   ChevronRight,
+  Clock,
   Crown,
   Eye,
   EyeOff,
   History,
+  Home,
   LayoutGrid,
   Lightbulb,
   Maximize2,
@@ -31,7 +33,7 @@ import {
 import { getSortedHints } from '../ai/aiPlayer';
 import { sortCardsByRank } from '../engine/deck';
 import { previewPatternLabel } from '../engine/gameEngine';
-import { Card, GameState, ScoreRoundRecord, ThemeId } from '../engine/types';
+import { Card, GameState, MatchSettings, ScoreRoundRecord, ThemeId } from '../engine/types';
 import { MUSIC_STYLE_LABELS, MusicStyle, playCardDeal, playSelectTick } from '../utils/sound';
 import { CardFan, computeCardFanMetrics } from './CardFan';
 import { DiscardMatrixView } from './DiscardMatrixView';
@@ -61,11 +63,18 @@ export interface GameTableProps {
   isMultiplayer?: boolean;
   isGuest?: boolean;
   isNativeApp?: boolean;
+  matchSettings: MatchSettings;
+  seriesRoundIndex: number;
+  seriesComplete: boolean;
   sessionScores: number[];
+  sessionWins: number[];
+  sessionBombs: number[];
   scoreHistory: ScoreRoundRecord[];
   replayControl?: ReplayControlProps | null;
   onTrackerOpenRef?: React.MutableRefObject<((open: boolean) => void) | null>;
   onResetScores: () => void;
+  onStartNewSeries: () => void;
+  onReturnToHome: () => void;
   onCycleTheme: () => void;
   onCycleMusic: () => void;
   onToggleMute: () => void;
@@ -140,11 +149,18 @@ export const GameTable: React.FC<GameTableProps> = ({
   isMultiplayer = false,
   isGuest = false,
   isNativeApp = false,
+  matchSettings,
+  seriesRoundIndex,
+  seriesComplete,
   sessionScores,
+  sessionWins,
+  sessionBombs,
   scoreHistory,
   replayControl = null,
   onTrackerOpenRef,
   onResetScores,
+  onStartNewSeries,
+  onReturnToHome,
   onCycleTheme,
   onCycleMusic,
   onToggleMute,
@@ -166,6 +182,13 @@ export const GameTable: React.FC<GameTableProps> = ({
   const [toastBanner, setToastBanner] = useState<GameState['lastBanner']>(null);
   const [trackerOpen, setTrackerOpen] = useState(false);
   const [scoreBoardOpen, setScoreBoardOpen] = useState(false);
+  const [podiumDismissed, setPodiumDismissed] = useState(false);
+  const [timeLeft, setTimeLeft] = useState<number | null>(null);
+  const isSeriesMode = matchSettings.mode === 'series';
+
+  useEffect(() => {
+    if (!seriesComplete) setPodiumDismissed(false);
+  }, [seriesComplete, state.dealSeed]);
 
   useEffect(() => {
     if (onTrackerOpenRef) {
@@ -292,6 +315,96 @@ export const GameTable: React.FC<GameTableProps> = ({
   const isMyPlayTurn = state.phase === 'playing' && state.currentTurn === humanSeat;
   const canPass = isMyPlayTurn && state.lastPlay !== null && state.lastPlay.playerId !== humanSeat;
   const isFinished = state.phase === 'finished' && state.winnerId !== null;
+  const showSeriesPodium = !replayControl && seriesComplete && !podiumDismissed;
+
+  // 打牌 / 叫地主倒计时（地主首手出牌自动 +5 秒）
+  const timerEnabled = matchSettings.turnTimerSeconds > 0 && !replayControl;
+  const isLandlordOpening = isMyPlayTurn && state.playCount === 0 && human.isLandlord;
+  const turnBudgetSeconds = timerEnabled
+    ? matchSettings.turnTimerSeconds + (isLandlordOpening ? 5 : 0)
+    : 0;
+
+  useEffect(() => {
+    if (!timerEnabled || (!isMyBidTurn && !isMyPlayTurn)) {
+      setTimeLeft(null);
+      return;
+    }
+    setTimeLeft(turnBudgetSeconds);
+    const id = window.setInterval(() => {
+      setTimeLeft((prev) => {
+        if (prev === null) return null;
+        if (prev <= 1) return 0;
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [
+    timerEnabled,
+    isMyBidTurn,
+    isMyPlayTurn,
+    turnBudgetSeconds,
+    state.dealSeed,
+    state.playCount,
+    state.passCount,
+    state.bidResponses,
+  ]);
+
+  // 超时自动处理：叫地主→不叫/不抢；跟牌→不出；领出→自动出提示里最小一手合法牌
+  useEffect(() => {
+    if (timeLeft !== 0 || !timerEnabled) return;
+    if (isMyBidTurn) {
+      onBid(false);
+      return;
+    }
+    if (isMyPlayTurn) {
+      if (canPass) {
+        setSelectedIds(new Set());
+        onPass();
+      } else {
+        const hints = getSortedHints(state, humanSeat);
+        if (hints.length > 0) {
+          setSelectedIds(new Set());
+          onPlay(hints[0].cards);
+        }
+      }
+    }
+  }, [timeLeft, timerEnabled, isMyBidTurn, isMyPlayTurn, canPass, state, humanSeat, onBid, onPass, onPlay]);
+
+  const renderTimerClock = () => {
+    if (!timerEnabled || timeLeft === null || (!isMyBidTurn && !isMyPlayTurn)) return null;
+    const urgent = timeLeft <= 5;
+    const warn = timeLeft <= 8 && !urgent;
+    return (
+      <motion.div
+        animate={urgent ? { scale: [1, 1.1, 1] } : { scale: 1 }}
+        transition={urgent ? { repeat: Infinity, duration: 0.7 } : undefined}
+        style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: 4,
+          padding: isCompact ? '3px 8px' : '4px 10px',
+          borderRadius: 999,
+          fontFamily: 'var(--font-mono)',
+          fontSize: isCompact ? 11.5 : 13,
+          fontWeight: 800,
+          background: urgent
+            ? 'rgba(185, 45, 53, 0.92)'
+            : warn
+            ? 'rgba(196, 128, 32, 0.92)'
+            : 'rgba(24, 38, 36, 0.88)',
+          border: `1.5px solid ${urgent ? '#ffb3b3' : warn ? '#ffe09c' : 'var(--accent-border)'}`,
+          color: '#fff',
+          boxShadow: urgent ? '0 0 16px rgba(201,74,74,0.65)' : '0 4px 12px rgba(0,0,0,0.35)',
+          whiteSpace: 'nowrap',
+          flexShrink: 0,
+        }}
+        title={isLandlordOpening ? `地主首手 +5s（共 ${turnBudgetSeconds}s）` : `剩余思考时间`}
+      >
+        <Clock size={isCompact ? 12 : 13} />
+        <span>{timeLeft}s</span>
+      </motion.div>
+    );
+  };
 
   const handleHint = () => {
     const hints = getSortedHints(state, humanSeat);
@@ -476,20 +589,22 @@ export const GameTable: React.FC<GameTableProps> = ({
             {isCompact ? shortName : player.name}
           </div>
 
-          {/* 累计总积分（仿 JJ 头像正下方金色数字） */}
-          <div
-            style={{
-              fontSize: isCompact ? 10.5 : 12,
-              fontFamily: 'var(--font-mono)',
-              fontWeight: 700,
-              color: totalScore < 0 ? '#e59f9f' : '#ffd166',
-              lineHeight: 1.1,
-              textShadow: '0 1px 4px rgba(0,0,0,0.55)',
-            }}
-            title="多局累计积分"
-          >
-            {totalScore}
-          </div>
+          {/* 累计总积分（仅定局模式显示，仿 JJ 头像正下方金色数字） */}
+          {isSeriesMode && (
+            <div
+              style={{
+                fontSize: isCompact ? 10.5 : 12,
+                fontFamily: 'var(--font-mono)',
+                fontWeight: 700,
+                color: totalScore < 0 ? '#e59f9f' : '#ffd166',
+                lineHeight: 1.1,
+                textShadow: '0 1px 4px rgba(0,0,0,0.55)',
+              }}
+              title="本场累计积分"
+            >
+              {totalScore}
+            </div>
+          )}
         </div>
 
         {/* 头像内侧：气泡 / 打出的牌 / 结算余牌与得分 / 明牌 */}
@@ -502,10 +617,10 @@ export const GameTable: React.FC<GameTableProps> = ({
             paddingTop: 2,
           }}
         >
-          {/* 结算态：直接展示 +/- 分数与大号清晰剩余牌（仿 JJ 截图 3） */}
+          {/* 结算态：定局模式展示 +/- 分数，自由模式只舒展展示剩余牌 */}
           {isFinished ? (
             <>
-              {renderScoreDelta(delta)}
+              {isSeriesMode && renderScoreDelta(delta)}
               {player.hand.length > 0 && renderMiniHandRows(player.hand, side, isCompact ? 9 : 10, true)}
             </>
           ) : (
@@ -769,43 +884,48 @@ export const GameTable: React.FC<GameTableProps> = ({
           gap: isCompact ? 3 : 6,
         }}
       >
-        {/* 可点击打开多局计分板 */}
-        <button
-          type="button"
-          onClick={() => setScoreBoardOpen((v) => !v)}
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: isCompact ? 8 : 12,
-            padding: isCompact ? '2px 10px' : '4px 14px',
-            borderRadius: 999,
-            border: '1px solid var(--accent-border)',
-            background: 'rgba(10, 18, 18, 0.72)',
-            backdropFilter: 'blur(10px)',
-            cursor: 'pointer',
-            fontSize: isCompact ? 10.5 : 12,
-            fontFamily: 'var(--font-mono)',
-            color: 'var(--text-main)',
-            whiteSpace: 'nowrap',
-            boxShadow: '0 4px 14px rgba(0,0,0,0.28)',
-          }}
-          title="点击查看多局积分战绩"
-        >
-          <span>
-            基数:<strong style={{ color: '#ffd166', marginLeft: 3 }}>{state.baseScore}</strong>
-          </span>
-          <span>
-            倍数:<strong style={{ color: '#ffd166', marginLeft: 3 }}>{state.multiplier}</strong>
-          </span>
-          <span>
-            场分:<strong style={{ color: 'var(--accent)', marginLeft: 3 }}>{tableStake}</strong>
-          </span>
-          {!isCompact && scoreHistory.length > 0 && (
-            <span style={{ color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: 3 }}>
-              <Trophy size={11} color="#ffd166" /> {scoreHistory.length}局
+        {/* 可点击打开本场计分板（自由模式隐藏积分条，保持简洁） */}
+        {isSeriesMode && (
+          <button
+            type="button"
+            onClick={() => setScoreBoardOpen((v) => !v)}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: isCompact ? 7 : 11,
+              padding: isCompact ? '2px 10px' : '4px 14px',
+              borderRadius: 999,
+              border: '1px solid var(--accent-border)',
+              background: 'rgba(10, 18, 18, 0.72)',
+              backdropFilter: 'blur(10px)',
+              cursor: 'pointer',
+              fontSize: isCompact ? 10.5 : 12,
+              fontFamily: 'var(--font-mono)',
+              color: 'var(--text-main)',
+              whiteSpace: 'nowrap',
+              boxShadow: '0 4px 14px rgba(0,0,0,0.28)',
+            }}
+            title="点击查看本场积分战绩"
+          >
+            <span style={{ color: 'var(--accent)', fontWeight: 700 }}>
+              {Math.min(seriesRoundIndex + (isFinished ? 0 : 1), matchSettings.seriesLength)}/{matchSettings.seriesLength}局
             </span>
-          )}
-        </button>
+            <span>
+              基数:<strong style={{ color: '#ffd166', marginLeft: 3 }}>{state.baseScore}</strong>
+            </span>
+            <span>
+              倍数:<strong style={{ color: '#ffd166', marginLeft: 3 }}>{state.multiplier}</strong>
+            </span>
+            <span>
+              场分:<strong style={{ color: 'var(--accent)', marginLeft: 3 }}>{tableStake}</strong>
+            </span>
+            {!isCompact && scoreHistory.length > 0 && (
+              <span style={{ color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                <Trophy size={11} color="#ffd166" />
+              </span>
+            )}
+          </button>
+        )}
 
         {/* 底牌 */}
         <div
@@ -912,7 +1032,7 @@ export const GameTable: React.FC<GameTableProps> = ({
               right: 0,
               display: 'flex',
               justifyContent: 'center',
-              zIndex: 70,
+              zIndex: 42,
               pointerEvents: 'none',
             }}
           >
@@ -1085,7 +1205,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                 </span>
               )}
               <span style={{ fontSize: isCompact ? 11 : 12.5, fontFamily: 'var(--font-mono)', color: 'rgba(255,255,255,0.88)' }}>
-                R{state.round} · {state.firstBombRound ? `首炸R${state.firstBombRound}` : '无炸'} · {tableStake}分
+                R{state.round} · {state.firstBombRound ? `首炸R${state.firstBombRound}` : '无炸'}{isSeriesMode ? ` · ${tableStake}分` : ''}
               </span>
             </motion.div>
           </div>
@@ -1188,6 +1308,7 @@ export const GameTable: React.FC<GameTableProps> = ({
             ) : isFinished ? (
               /* 仿 JJ 结算底部大按钮：一键「再来一局」 */
               <>
+                {renderTimerClock()}
                 <button
                   className="btn-glass"
                   style={{ padding: isCompact ? '7px 14px' : '10px 18px', fontSize: isCompact ? 12 : 13.5 }}
@@ -1205,11 +1326,11 @@ export const GameTable: React.FC<GameTableProps> = ({
                     letterSpacing: '0.06em',
                     ...REMATCH_BTN_STYLES[theme],
                   }}
-                  onClick={onRedeal}
-                  title={isGuest ? '等待房主开启下一局' : '立即开始下一局'}
+                  onClick={seriesComplete ? () => setPodiumDismissed(false) : onRedeal}
+                  title={seriesComplete ? '打开整场总排名领奖台' : isGuest ? '等待房主开启下一局' : '立即开始下一局'}
                 >
-                  <RotateCcw size={isCompact ? 15 : 18} />
-                  <span>{isGuest ? '等房主开局' : '再来一局'}</span>
+                  {seriesComplete ? <Trophy size={isCompact ? 15 : 18} /> : <RotateCcw size={isCompact ? 15 : 18} />}
+                  <span>{seriesComplete ? '查看总排名' : isGuest ? '等房主开局' : '再来一局'}</span>
                 </button>
                 <button
                   className="btn-glass"
@@ -1221,6 +1342,7 @@ export const GameTable: React.FC<GameTableProps> = ({
               </>
             ) : (
               <>
+                {renderTimerClock()}
                 <button
                   className="btn-glass"
                   style={{
@@ -1267,6 +1389,7 @@ export const GameTable: React.FC<GameTableProps> = ({
           }}
         >
           {/* 仅在选中且非法或有效时，紧凑内联在按钮左侧 */}
+          {renderTimerClock()}
           {preview && (
             <span
               style={{
@@ -1411,18 +1534,20 @@ export const GameTable: React.FC<GameTableProps> = ({
             >
               {humanShortName}
             </div>
-            <div
-              style={{
-                fontSize: isCompact ? 10.5 : 12,
-                fontFamily: 'var(--font-mono)',
-                fontWeight: 700,
-                color: humanTotalScore < 0 ? '#e59f9f' : '#ffd166',
-                lineHeight: 1.1,
-                textShadow: '0 1px 4px rgba(0,0,0,0.6)',
-              }}
-            >
-              {humanTotalScore}
-            </div>
+            {isSeriesMode && (
+              <div
+                style={{
+                  fontSize: isCompact ? 10.5 : 12,
+                  fontFamily: 'var(--font-mono)',
+                  fontWeight: 700,
+                  color: humanTotalScore < 0 ? '#e59f9f' : '#ffd166',
+                  lineHeight: 1.1,
+                  textShadow: '0 1px 4px rgba(0,0,0,0.6)',
+                }}
+              >
+                {humanTotalScore}
+              </div>
+            )}
           </div>
 
           {/* 结算态：得分与剩余牌紧贴头像右侧展开（与左右对手布局完全统一） */}
@@ -1436,7 +1561,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                 paddingTop: 2,
               }}
             >
-              {renderScoreDelta(humanDelta, 'lg')}
+              {isSeriesMode && renderScoreDelta(humanDelta, 'lg')}
               {human.hand.length > 0 && renderMiniHandRows(human.hand, 'left', isCompact ? 10 : 12, true)}
             </div>
           )}
@@ -1492,6 +1617,153 @@ export const GameTable: React.FC<GameTableProps> = ({
           />
         </div>
       )}
+
+      {/* 整场定局总排名领奖台（6 / 12 / 18 / 24 局打满后弹出） */}
+      <AnimatePresence>
+        {showSeriesPodium && (
+          <div
+            style={{
+              position: 'fixed',
+              inset: 0,
+              zIndex: 75,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: 16,
+              background: 'rgba(5, 10, 10, 0.58)',
+              backdropFilter: 'blur(8px)',
+            }}
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.9, y: 16 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.92 }}
+              transition={{ type: 'spring', stiffness: 420, damping: 28 }}
+              style={{
+                width: 'min(540px, 95vw)',
+                borderRadius: 22,
+                padding: isCompact ? '16px 18px' : '24px 26px',
+                background: 'var(--glass-bg-strong)',
+                border: '1.5px solid var(--accent-border)',
+                boxShadow: '0 28px 70px rgba(0,0,0,0.58)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: isCompact ? 12 : 16,
+              }}
+            >
+              <div style={{ textAlign: 'center' }}>
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11, color: 'var(--accent)', fontWeight: 700, letterSpacing: '0.12em' }}>
+                  <Trophy size={14} color="#ffd166" /> {matchSettings.seriesLength} 局定局结算
+                </div>
+                <div style={{ fontSize: isCompact ? 20 : 24, fontWeight: 800, marginTop: 4 }}>
+                  整场总排名领奖台
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {state.players
+                  .map((p, idx) => {
+                    const maxGain = scoreHistory.reduce(
+                      (best, r) => Math.max(best, r.deltas[idx] ?? 0),
+                      0
+                    );
+                    return {
+                      id: p.id,
+                      name: p.name.replace(/^.*?·\s*/, ''),
+                      score: sessionScores[idx] ?? 0,
+                      wins: sessionWins[idx] ?? 0,
+                      bombs: sessionBombs[idx] ?? 0,
+                      maxGain,
+                    };
+                  })
+                  .sort((a, b) => b.score - a.score)
+                  .map((row, rank) => {
+                    const medal = rank === 0 ? '冠军' : rank === 1 ? '亚军' : '季军';
+                    const rankColor = rank === 0 ? '#ffd166' : rank === 1 ? '#d4dae4' : '#d5a06e';
+                    return (
+                      <div
+                        key={row.id}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 10,
+                          padding: isCompact ? '8px 12px' : '11px 16px',
+                          borderRadius: 14,
+                          background: rank === 0 ? 'rgba(255, 209, 102, 0.12)' : 'rgba(255,255,255,0.04)',
+                          border: `1px solid ${rank === 0 ? 'rgba(255, 209, 102, 0.45)' : 'rgba(255,255,255,0.09)'}`,
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                          <span
+                            style={{
+                              fontSize: 11,
+                              fontWeight: 800,
+                              padding: '2px 8px',
+                              borderRadius: 999,
+                              background: rank === 0 ? 'rgba(255,209,102,0.22)' : 'rgba(255,255,255,0.08)',
+                              color: rankColor,
+                              minWidth: 42,
+                              textAlign: 'center',
+                            }}
+                          >
+                            {medal}
+                          </span>
+                          <div>
+                            <div style={{ fontSize: isCompact ? 13 : 15, fontWeight: 700 }}>{row.name}</div>
+                            <div style={{ fontSize: 10.5, color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
+                              {row.wins}胜 · {row.bombs}炸 · 最高 +{row.maxGain}
+                            </div>
+                          </div>
+                        </div>
+                        <div
+                          style={{
+                            fontFamily: 'var(--font-mono)',
+                            fontSize: isCompact ? 18 : 22,
+                            fontWeight: 800,
+                            color: row.score < 0 ? '#e59f9f' : rankColor,
+                          }}
+                        >
+                          {formatSignedScore(row.score)}
+                        </div>
+                      </div>
+                    );
+                  })}
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <button
+                  className="btn-glass"
+                  style={{ padding: isCompact ? '7px 14px' : '9px 18px', fontSize: isCompact ? 12 : 13 }}
+                  onClick={() => setPodiumDismissed(true)}
+                >
+                  查看末局余牌
+                </button>
+                <button
+                  className="btn-glass"
+                  style={{ padding: isCompact ? '7px 14px' : '9px 18px', fontSize: isCompact ? 12 : 13 }}
+                  onClick={onReturnToHome}
+                >
+                  <Home size={13} /> 返回选区
+                </button>
+                <button
+                  className="btn-primary"
+                  disabled={isGuest}
+                  style={{
+                    padding: isCompact ? '8px 24px' : '10px 30px',
+                    fontSize: isCompact ? 13.5 : 15,
+                    fontWeight: 800,
+                    ...REMATCH_BTN_STYLES[theme],
+                  }}
+                  onClick={onStartNewSeries}
+                >
+                  <RotateCcw size={14} /> {isGuest ? '等房主开场' : '再来一场'}
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
 
       {/* 多局累计积分战绩弹窗 */}
       <AnimatePresence>

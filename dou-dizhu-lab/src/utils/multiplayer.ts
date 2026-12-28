@@ -1,5 +1,5 @@
 import Peer, { DataConnection } from 'peerjs';
-import { DeckConfig, MatchAction, RuleConfig } from '../engine/types';
+import { DeckConfig, MatchAction, MatchSettings, RuleConfig } from '../engine/types';
 
 export interface SeatInfo {
   seat: number; // 0 = 房主, 1 = 右位, 2 = 左位
@@ -10,7 +10,14 @@ export interface SeatInfo {
 
 export type NetMessage =
   | { type: 'HELLO'; name: string }
-  | { type: 'LOBBY_SYNC'; roomCode: string; seats: SeatInfo[]; deckConfig: DeckConfig; ruleConfig: RuleConfig }
+  | {
+      type: 'LOBBY_SYNC';
+      roomCode: string;
+      seats: SeatInfo[];
+      deckConfig: DeckConfig;
+      ruleConfig: RuleConfig;
+      matchSettings?: MatchSettings;
+    }
   | { type: 'ASSIGN_SEAT'; seat: number; roomCode: string }
   | {
       type: 'START_GAME';
@@ -21,7 +28,10 @@ export type NetMessage =
       presetId: string | null;
       presetName: string;
       sessionScores?: number[];
+      seriesRoundIndex?: number;
+      matchSettings?: MatchSettings;
     }
+  | { type: 'SETTINGS_UPDATE'; matchSettings: MatchSettings }
   | { type: 'SCORE_RESET' }
   | { type: 'ACTION'; action: MatchAction }
   | { type: 'INTENT_BID'; seat: number; accept: boolean }
