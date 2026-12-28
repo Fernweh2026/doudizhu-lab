@@ -672,8 +672,8 @@ export const GameTable: React.FC<GameTableProps> = ({
                     style={{ display: 'flex' }}
                   >
                     {player.lastCards.map((c, idx) => (
-                      <div key={c.id} style={{ marginLeft: idx === 0 ? 0 : isCompact ? -20 : -32, zIndex: idx }}>
-                        <PlayingCard card={c} size={isCompact ? 'xs' : 'sm'} />
+                      <div key={c.id} style={{ marginLeft: idx === 0 ? 0 : isCompact ? -20 : -40, zIndex: idx }}>
+                        <PlayingCard card={c} size={isCompact ? 'xs' : 'md'} />
                       </div>
                     ))}
                   </motion.div>
@@ -1111,8 +1111,8 @@ export const GameTable: React.FC<GameTableProps> = ({
                 style={{ display: 'flex' }}
               >
                 {human.lastCards.map((c, idx) => (
-                  <div key={c.id} style={{ marginLeft: idx === 0 ? 0 : isCompact ? -18 : -28, zIndex: idx }}>
-                    <PlayingCard card={c} size={isCompact ? 'xs' : 'sm'} />
+                  <div key={c.id} style={{ marginLeft: idx === 0 ? 0 : isCompact ? -18 : -38, zIndex: idx }}>
+                    <PlayingCard card={c} size={isCompact ? 'xs' : 'md'} />
                   </div>
                 ))}
               </motion.div>
@@ -1495,6 +1495,7 @@ export const GameTable: React.FC<GameTableProps> = ({
           >
             <div
               style={{
+                position: 'relative',
                 width: isCompact ? 42 : 54,
                 height: isCompact ? 42 : 54,
                 borderRadius: isCompact ? 11 : 14,
@@ -1522,6 +1523,34 @@ export const GameTable: React.FC<GameTableProps> = ({
               }}
             >
               {human.isLandlord ? <Crown size={isCompact ? 20 : 25} /> : humanShortName.slice(0, 1)}
+
+              {/* 剩余牌数小徽章（统一贴在自己头像右下角，与左右两家完全一致） */}
+              {state.phase !== 'dealing' && !isFinished && (
+                <div
+                  style={{
+                    position: 'absolute',
+                    bottom: -4,
+                    right: -6,
+                    minWidth: isCompact ? 18 : 22,
+                    height: isCompact ? 16 : 18,
+                    padding: '0 4px',
+                    borderRadius: 6,
+                    background: human.hand.length <= 2 ? '#b92d35' : 'rgba(12, 22, 22, 0.94)',
+                    border: `1px solid ${human.hand.length <= 2 ? '#ff9f9f' : 'var(--accent-border)'}`,
+                    color: human.hand.length <= 2 ? '#fff' : 'var(--accent)',
+                    fontSize: isCompact ? 10 : 11,
+                    fontWeight: 700,
+                    fontFamily: 'var(--font-mono)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    boxShadow: '0 2px 6px rgba(0,0,0,0.45)',
+                  }}
+                  title={`剩余 ${human.hand.length} 张`}
+                >
+                  {human.hand.length}
+                </div>
+              )}
             </div>
             <div
               style={{
@@ -1568,32 +1597,7 @@ export const GameTable: React.FC<GameTableProps> = ({
         </div>
       )}
 
-      {/* 右下角边缘：自己的剩余牌数（替换掉原本占据一整行的底部状态条） */}
-      {!isFinished && state.phase !== 'setup' && state.phase !== 'dealing' && (
-        <div
-          style={{
-            position: 'absolute',
-            right: isCompact ? 'max(8px, env(safe-area-inset-right))' : 18,
-            bottom: isCompact ? 10 : 18,
-            zIndex: 24,
-            pointerEvents: 'none',
-            padding: isCompact ? '3px 7px' : '4px 10px',
-            borderRadius: 999,
-            background: 'rgba(10, 18, 18, 0.72)',
-            border: '1px solid var(--accent-border)',
-            fontSize: isCompact ? 10.5 : 12,
-            fontFamily: 'var(--font-mono)',
-            fontWeight: 700,
-            color: 'var(--accent)',
-            backdropFilter: 'blur(8px)',
-            boxShadow: '0 4px 12px rgba(0,0,0,0.32)',
-          }}
-        >
-          {human.hand.length}张
-        </div>
-      )}
-
-      {/* 底部扇形手牌（直接贴底，无多余底栏与排序按钮） */}
+      {/* 底部扇形手牌（直接贴底，居中对称，无多余底栏与角落牌数） */}
       {state.phase !== 'setup' && state.phase !== 'dealing' && !isFinished && (
         <div
           style={{
@@ -1602,8 +1606,8 @@ export const GameTable: React.FC<GameTableProps> = ({
             right: 0,
             bottom: fanBottomOffset,
             padding: isCompact
-              ? '0 max(42px, env(safe-area-inset-right)) 0 max(10px, env(safe-area-inset-left))'
-              : '0 58px 0 24px',
+              ? '0 max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left))'
+              : '0 24px',
             zIndex: 20,
             WebkitTapHighlightColor: 'transparent',
           }}

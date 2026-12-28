@@ -1060,62 +1060,62 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
             overflow: 'hidden',
           }}
         >
-          {/* 头部 */}
+          {/* 头部：第一行标题 + 右上角大号返回键，第二行完整预设栏 */}
           <div
             style={{
-              padding: '18px 24px 14px',
+              padding: '16px 22px 12px',
               borderBottom: '1px solid rgba(255,255,255,0.08)',
               display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
+              flexDirection: 'column',
               gap: 12,
-              flexWrap: 'wrap',
             }}
           >
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <span style={{ fontSize: 19, fontWeight: 700, letterSpacing: '0.02em' }}>斗地主改良实验台</span>
-                <span
-                  style={{
-                    fontSize: 10,
-                    padding: '2px 8px',
-                    borderRadius: 999,
-                    background: 'var(--accent-soft)',
-                    border: '1px solid var(--accent-border)',
-                    color: 'var(--accent)',
-                    fontWeight: 600,
-                  }}
-                >
-                  STAGE 1 · 纵横二维配置
-                </span>
+            <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }}>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: 19, fontWeight: 700, letterSpacing: '0.02em' }}>斗地主改良实验台</span>
+                  <span
+                    style={{
+                      fontSize: 10,
+                      padding: '2px 8px',
+                      borderRadius: 999,
+                      background: 'var(--accent-soft)',
+                      border: '1px solid var(--accent-border)',
+                      color: 'var(--accent)',
+                      fontWeight: 600,
+                    }}
+                  >
+                    STAGE 1 · 纵横二维配置
+                  </span>
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>
+                  左侧纵向组合牌库组块（开局锁定），右侧横向勾选规则限制（对局中可随时热切换）
+                </div>
               </div>
-              <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>
-                左侧纵向组合牌库组块（开局锁定），右侧横向勾选规则限制（对局中可随时热切换）
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                {onReturnToHome && (
+                  <button
+                    className="btn-glass"
+                    style={{ padding: '8px 16px', fontSize: 13.5, fontWeight: 600 }}
+                    onClick={onReturnToHome}
+                    title="返回游戏选区"
+                  >
+                    <Home size={15} /> 返回选区
+                  </button>
+                )}
+                {canReturnToGame && onReturnToGame && (
+                  <button
+                    className="btn-glass"
+                    style={{ padding: '8px 16px', fontSize: 13.5, fontWeight: 600, borderColor: 'var(--accent-border)', color: 'var(--accent)' }}
+                    onClick={onReturnToGame}
+                    title="返回当前牌桌"
+                  >
+                    <X size={16} /> 返回牌桌
+                  </button>
+                )}
               </div>
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-              {presetBar}
-              {onReturnToHome && (
-                <button
-                  className="btn-glass"
-                  style={{ padding: '6px 12px', fontSize: 12 }}
-                  onClick={onReturnToHome}
-                  title="返回游戏选区"
-                >
-                  <Home size={13} /> 返回选区
-                </button>
-              )}
-              {canReturnToGame && onReturnToGame && (
-                <button
-                  className="btn-glass"
-                  style={{ padding: '6px 12px', fontSize: 12 }}
-                  onClick={onReturnToGame}
-                  title="返回当前牌桌"
-                >
-                  <X size={14} /> 返回牌桌
-                </button>
-              )}
-            </div>
+            <div>{presetBar}</div>
           </div>
 
           {/* 纵横双栏主体 + 全局设置 */}
@@ -1202,9 +1202,14 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
           justifyContent: 'space-between',
         }}
       >
-        <div style={{ fontSize: 14, fontWeight: 600 }}>实验调试面板</div>
-        <button className="btn-glass" style={{ padding: '4px 8px' }} onClick={onClose}>
-          <X size={15} />
+        <div style={{ fontSize: 15, fontWeight: 700 }}>实验调试面板</div>
+        <button
+          className="btn-glass"
+          style={{ padding: '6px 14px', fontSize: 13, fontWeight: 600 }}
+          onClick={onClose}
+          title="关闭面板返回牌桌"
+        >
+          <X size={15} /> 返回
         </button>
       </div>
 
