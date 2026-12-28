@@ -19,7 +19,7 @@ import {
   updateRulesLive,
 } from './engine/gameEngine';
 import { CLASSIC_DECK, CLASSIC_RULES, LAB_PRESETS, LabPreset } from './engine/presets';
-import { Card, DeckConfig, GameState, MatchAction, MatchRecord, RuleConfig, SimStats, ThemeId } from './engine/types';
+import { Card, DeckConfig, GameState, MatchAction, MatchRecord, RuleConfig, ScoreRoundRecord, SimStats, ThemeId } from './engine/types';
 import { deleteMatchRecord, loadMatchRecords, saveMatchRecord } from './utils/matchStore';
 import { generateRoomCode, NetMessage, RoomGuest, RoomHost, SeatInfo } from './utils/multiplayer';
 import {
@@ -37,6 +37,27 @@ import {
 const THEMES: ThemeId[] = ['emerald', 'indigo', 'charcoal'];
 const MUSIC_STYLES: MusicStyle[] = ['off', 'gothic', 'garden', 'happy'];
 const CUSTOM_PRESETS_KEY = 'ddz-lab-custom-presets-v1';
+const SCORES_STORAGE_KEY = 'ddz-lab-scores-v1';
+
+interface StoredScores {
+  totals: [number, number, number];
+  history: ScoreRoundRecord[];
+}
+
+function loadStoredScores(): StoredScores {
+  try {
+    const raw = window.localStorage.getItem(SCORES_STORAGE_KEY);
+    if (!raw) return { totals: [0, 0, 0], history: [] };
+    const parsed = JSON.parse(raw);
+    const totals: [number, number, number] = Array.isArray(parsed?.totals) && parsed.totals.length === 3
+      ? [Number(parsed.totals[0]) || 0, Number(parsed.totals[1]) || 0, Number(parsed.totals[2]) || 0]
+      : [0, 0, 0];
+    const history: ScoreRoundRecord[] = Array.isArray(parsed?.history) ? parsed.history.slice(0, 200) : [];
+    return { totals, history };
+  } catch {
+    return { totals: [0, 0, 0], history: [] };
+  }
+}
 
 const BUILTIN_NAMES = new Set(LAB_PRESETS.map((p) => p.name));
 
@@ -77,8 +98,9 @@ export const App: React.FC = () => {
   const [showSetup, setShowSetup] = useState(true);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [revealHands, setRevealHands] = useState(false);
-  const [sortMode, setSortMode] = useState<'rank' | 'suit'>('rank');
   const [theme, setTheme] = useState<ThemeId>('emerald');
+  const [storedScores, setStoredScores] = useState<StoredScores>(loadStoredScores);
+  const scoredKeysRef = React.useRef<Set<string>>(new Set());
   const [musicStyle, setMusicStyleState] = useState<MusicStyle>('off');
   const [muted, setMuted] = useState(false);
   const [simHistory, setSimHistory] = useState<SimStats[]>([]);
@@ -247,6 +269,12 @@ export const App: React.FC = () => {
             setShowSetup(false);
             setDrawerOpen(false);
             setRevealHands(false);
+            if (Array.isArray(msg.sessionScores) && msg.sessionScores.length === 3) {
+              setStoredScores((prev) => ({
+                ...prev,
+                totals: [msg.sessionScores![0], msg.sessionScores![1], msg.sessionScores![2]],
+              }));
+            }
             const dealt = dealNewGame(msg.deckConfig, msg.ruleConfig, msg.dealSeed, false, false, {
               id: msg.presetId,
               name: msg.presetName,
@@ -257,6 +285,8 @@ export const App: React.FC = () => {
               isHuman: !msg.seats[idx]?.isAi,
             }));
             setGameState(dealt);
+          } else if (msg.type === 'SCORE_RESET') {
+            setStoredScores({ totals: [0, 0, 0], history: [] });
           } else if (msg.type === 'ACTION') {
             applyRemoteAction(msg.action);
           } else if (msg.type === 'RULE_UPDATE') {
@@ -301,16 +331,59 @@ export const App: React.FC = () => {
     refreshMatchList();
   }, [refreshMatchList]);
 
-  // 对局自然结束时自动静默保存一条轻量化 JSONL 记录
+  // 对局自然结束时自动静默保存轻量化记录 + 累加多局积分战绩
   useEffect(() => {
     if (replayRecord) return;
     if (gameState.phase !== 'finished' || gameState.winnerId === null) return;
     const key = `${gameState.dealSeed}-${gameState.playCount}-${gameState.winnerId}`;
-    if (savedSeedsRef.current.has(key)) return;
-    savedSeedsRef.current.add(key);
-    const rec = buildMatchRecord(gameState);
-    saveMatchRecord(rec).then(() => refreshMatchList());
+    if (!savedSeedsRef.current.has(key)) {
+      savedSeedsRef.current.add(key);
+      const rec = buildMatchRecord(gameState);
+      saveMatchRecord(rec).then(() => refreshMatchList());
+    }
+    if (gameState.lastScoreDeltas && !scoredKeysRef.current.has(key)) {
+      scoredKeysRef.current.add(key);
+      const deltas = gameState.lastScoreDeltas;
+      setStoredScores((prev) => {
+        const nextTotals: [number, number, number] = [
+          prev.totals[0] + (deltas[0] ?? 0),
+          prev.totals[1] + (deltas[1] ?? 0),
+          prev.totals[2] + (deltas[2] ?? 0),
+        ];
+        const entry: ScoreRoundRecord = {
+          id: `sc-${Date.now()}-${gameState.dealSeed}`,
+          playedAt: new Date().toISOString(),
+          presetName: gameState.activePresetName || '未命名搭配',
+          baseScore: gameState.baseScore,
+          multiplier: gameState.multiplier,
+          springType: gameState.springType,
+          landlordWon: Boolean(gameState.players[gameState.winnerId!]?.isLandlord),
+          deltas: deltas.slice(),
+          names: gameState.players.map((p) => p.name.replace(/^.*?·\s*/, '')),
+          totalsAfter: nextTotals.slice(),
+        };
+        return {
+          totals: nextTotals,
+          history: [entry, ...prev.history].slice(0, 200),
+        };
+      });
+    }
   }, [gameState, replayRecord, refreshMatchList]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(SCORES_STORAGE_KEY, JSON.stringify(storedScores));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [storedScores]);
+
+  const handleResetScores = useCallback(() => {
+    setStoredScores({ totals: [0, 0, 0], history: [] });
+    if (multiModeRef.current === 'host') {
+      hostRef.current?.broadcast({ type: 'SCORE_RESET' });
+    }
+  }, []);
 
   // 进入回放 / 跳转步骤时重建对应 GameState
   const seekReplay = useCallback((record: MatchRecord, nextStep: number) => {
@@ -484,10 +557,11 @@ export const App: React.FC = () => {
         seats,
         presetId: activeCustomPresetId,
         presetName: activePresetName,
+        sessionScores: storedScores.totals.slice(),
       });
     }
     setGameState(dealt);
-  }, [deckConfig, ruleConfig, activeCustomPresetId, customPresets, handleExitReplay]);
+  }, [deckConfig, ruleConfig, activeCustomPresetId, customPresets, storedScores.totals, handleExitReplay]);
 
   const handleFinishDealing = useCallback(() => {
     setGameState((prev) => finishDealingAnimation(prev));
@@ -638,12 +712,15 @@ export const App: React.FC = () => {
         musicStyle={musicStyle}
         muted={muted}
         revealHands={revealHands}
-        sortMode={sortMode}
         localSeat={localSeat}
         multiplayerRoomCode={roomCode}
         isMultiplayer={multiMode !== 'idle'}
+        isGuest={multiMode === 'guest'}
         isNativeApp={isNativeApp}
+        sessionScores={storedScores.totals}
+        scoreHistory={storedScores.history}
         onTrackerOpenRef={trackerOpenSetterRef}
+        onResetScores={handleResetScores}
         replayControl={
           replayRecord
             ? {
@@ -672,7 +749,6 @@ export const App: React.FC = () => {
         onCycleMusic={handleCycleMusic}
         onToggleMute={() => setMuted((m) => !m)}
         onToggleReveal={() => setRevealHands((r) => !r)}
-        onToggleSort={() => setSortMode((s) => (s === 'rank' ? 'suit' : 'rank'))}
         onOpenDrawer={() => setDrawerOpen(true)}
         onOpenReplayList={() => {
           refreshMatchList();

@@ -177,6 +177,10 @@ export interface MatchSummaryStats {
   deckTotal: number;
   ruleChangeCount: number;
   patternCounts: Record<string, number>;
+  baseScore?: number;
+  multiplier?: number;
+  isSpring?: 'spring' | 'anti-spring' | null;
+  scoreDeltas?: number[];
 }
 
 export interface MatchRecord {
@@ -189,6 +193,19 @@ export interface MatchRecord {
   dealSeed: number;
   actions: MatchAction[];
   summary: MatchSummaryStats;
+}
+
+export interface ScoreRoundRecord {
+  id: string;
+  playedAt: string;
+  presetName: string;
+  baseScore: number;
+  multiplier: number;
+  springType: 'spring' | 'anti-spring' | null;
+  landlordWon: boolean;
+  deltas: number[];
+  names: string[];
+  totalsAfter: number[];
 }
 
 export interface TurnSnapshot {
@@ -208,6 +225,9 @@ export interface TurnSnapshot {
   bidResponses: number;
   bidMultiplier: number;
   multiplier: number;
+  baseScore: number;
+  springType: 'spring' | 'anti-spring' | null;
+  lastScoreDeltas: number[] | null;
   winnerId: number | null;
   logs: LogEntry[];
   recordedActions: MatchAction[];

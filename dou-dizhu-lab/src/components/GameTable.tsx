@@ -20,19 +20,20 @@ import {
   SkipBack,
   SkipForward,
   SlidersHorizontal,
+  Trash2,
+  Trophy,
   Undo2,
   Volume2,
   VolumeX,
   Wifi,
-  ArrowUpDown,
   X,
 } from 'lucide-react';
 import { getSortedHints } from '../ai/aiPlayer';
-import { sortCardsByRank, sortCardsBySuit } from '../engine/deck';
+import { sortCardsByRank } from '../engine/deck';
 import { previewPatternLabel } from '../engine/gameEngine';
-import { Card, GameState, ThemeId } from '../engine/types';
+import { Card, GameState, ScoreRoundRecord, ThemeId } from '../engine/types';
 import { MUSIC_STYLE_LABELS, MusicStyle, playCardDeal, playSelectTick } from '../utils/sound';
-import { CardFan } from './CardFan';
+import { CardFan, computeCardFanMetrics } from './CardFan';
 import { DiscardMatrixView } from './DiscardMatrixView';
 import { CardBack, PlayingCard } from './PlayingCard';
 
@@ -55,18 +56,20 @@ export interface GameTableProps {
   musicStyle: MusicStyle;
   muted: boolean;
   revealHands: boolean;
-  sortMode: 'rank' | 'suit';
   localSeat?: number;
   multiplayerRoomCode?: string | null;
   isMultiplayer?: boolean;
+  isGuest?: boolean;
   isNativeApp?: boolean;
+  sessionScores: number[];
+  scoreHistory: ScoreRoundRecord[];
   replayControl?: ReplayControlProps | null;
   onTrackerOpenRef?: React.MutableRefObject<((open: boolean) => void) | null>;
+  onResetScores: () => void;
   onCycleTheme: () => void;
   onCycleMusic: () => void;
   onToggleMute: () => void;
   onToggleReveal: () => void;
-  onToggleSort: () => void;
   onOpenDrawer: () => void;
   onOpenReplayList: () => void;
   onOpenMultiplayer: () => void;
@@ -85,24 +88,31 @@ const THEME_NAMES: Record<ThemeId, string> = {
   charcoal: '暖炭灰',
 };
 
+function formatSignedScore(v: number): string {
+  if (v > 0) return `+${v}`;
+  return String(v);
+}
+
 export const GameTable: React.FC<GameTableProps> = ({
   state,
   theme,
   musicStyle,
   muted,
   revealHands,
-  sortMode,
   localSeat = 0,
   multiplayerRoomCode = null,
   isMultiplayer = false,
+  isGuest = false,
   isNativeApp = false,
+  sessionScores,
+  scoreHistory,
   replayControl = null,
   onTrackerOpenRef,
+  onResetScores,
   onCycleTheme,
   onCycleMusic,
   onToggleMute,
   onToggleReveal,
-  onToggleSort,
   onOpenDrawer,
   onOpenReplayList,
   onOpenMultiplayer,
@@ -119,17 +129,21 @@ export const GameTable: React.FC<GameTableProps> = ({
   const [shakeKey, setShakeKey] = useState(0);
   const [toastBanner, setToastBanner] = useState<GameState['lastBanner']>(null);
   const [trackerOpen, setTrackerOpen] = useState(false);
+  const [scoreBoardOpen, setScoreBoardOpen] = useState(false);
 
   useEffect(() => {
     if (onTrackerOpenRef) {
-      onTrackerOpenRef.current = (open: boolean) => setTrackerOpen(open);
+      onTrackerOpenRef.current = (open: boolean) => {
+        setTrackerOpen(open);
+        if (!open) setScoreBoardOpen(false);
+      };
     }
     return () => {
       if (onTrackerOpenRef) onTrackerOpenRef.current = null;
     };
   }, [onTrackerOpenRef]);
 
-  // 联机模式下强制禁止查看所有人手牌，但记牌器仍允许私自打开
+  // 联机模式下强制禁止查看所有人手牌，记牌器允许私自打开
   const effectiveReveal = isMultiplayer ? false : revealHands;
   const [viewport, setViewport] = useState(() => ({
     w: typeof window !== 'undefined' ? window.innerWidth : 1280,
@@ -164,10 +178,17 @@ export const GameTable: React.FC<GameTableProps> = ({
   const rightAi = state.players[rightSeat];
   const leftAi = state.players[leftSeat];
 
-  const sortedHumanHand = useMemo(
-    () => (sortMode === 'rank' ? sortCardsByRank(human.hand) : sortCardsBySuit(human.hand)),
-    [human.hand, sortMode]
+  // 默认始终按点数自动码牌
+  const sortedHumanHand = useMemo(() => sortCardsByRank(human.hand), [human.hand]);
+  const fanMetrics = useMemo(
+    () => computeCardFanMetrics(viewport.w, viewport.h, sortedHumanHand.length),
+    [viewport.w, viewport.h, sortedHumanHand.length]
   );
+
+  // 计算手牌顶部距离屏幕底边的像素高度，用于精准锚定控制栏和出牌区（杜绝遮挡）
+  const fanBottomOffset = isCompact ? 4 : 10;
+  const handTopFromBottom = fanBottomOffset + fanMetrics.containerH;
+  const tableStake = state.baseScore * state.multiplier;
 
   // 手牌变化或轮次重置时清理已打出的选中项
   useEffect(() => {
@@ -192,23 +213,27 @@ export const GameTable: React.FC<GameTableProps> = ({
     }, 95);
     const timer = window.setTimeout(() => {
       onFinishDealing();
-    }, 1150);
+    }, 1000);
     return () => {
       window.clearInterval(snd);
       window.clearTimeout(timer);
     };
   }, [state.phase, state.dealSeed, onFinishDealing]);
 
-  // 牌型横幅 + 炸弹轻震反馈
+  // 牌型横幅 + 炸弹轻震反馈（结算阶段由专属胜负徽章接管，避免重叠）
   useEffect(() => {
     if (!state.lastBanner) return;
+    if (state.phase === 'finished') {
+      setToastBanner(null);
+      return;
+    }
     setToastBanner(state.lastBanner);
     if (state.lastBanner.tone === 'crimson' || state.lastBanner.tone === 'gold') {
       if (state.phase === 'playing') setShakeKey((k) => k + 1);
     }
-    const timer = window.setTimeout(() => setToastBanner(null), 1850);
+    const timer = window.setTimeout(() => setToastBanner(null), 1650);
     return () => window.clearTimeout(timer);
-  }, [state.lastBanner?.id]);
+  }, [state.lastBanner?.id, state.phase]);
 
   const selectedCards = useMemo(
     () => sortedHumanHand.filter((c) => selectedIds.has(c.id)),
@@ -217,17 +242,28 @@ export const GameTable: React.FC<GameTableProps> = ({
 
   const preview = useMemo(() => {
     if (state.phase !== 'playing' || state.currentTurn !== humanSeat) return null;
-    return previewPatternLabel(selectedCards, state.ruleConfig, state.lastPlay, humanSeat, human.hand.length, human.bombsUsed);
+    return previewPatternLabel(
+      selectedCards,
+      state.ruleConfig,
+      state.lastPlay,
+      humanSeat,
+      human.hand.length,
+      human.bombsUsed
+    );
   }, [selectedCards, state, humanSeat, human.hand.length, human.bombsUsed]);
 
   const isMyBidTurn = state.phase === 'bidding' && state.biddingTurn === humanSeat;
   const isMyPlayTurn = state.phase === 'playing' && state.currentTurn === humanSeat;
   const canPass = isMyPlayTurn && state.lastPlay !== null && state.lastPlay.playerId !== humanSeat;
+  const isFinished = state.phase === 'finished' && state.winnerId !== null;
 
   const handleHint = () => {
     const hints = getSortedHints(state, humanSeat);
     if (hints.length === 0) {
-      if (canPass) onPass();
+      if (canPass) {
+        setSelectedIds(new Set());
+        onPass();
+      }
       return;
     }
     const chosen = hints[hintIndex % hints.length];
@@ -236,215 +272,274 @@ export const GameTable: React.FC<GameTableProps> = ({
     setHintIndex((i) => i + 1);
   };
 
-  // 规则紧凑摘要胶囊
-  const ruleSummary = `${state.deckConfig.suitCount}色${state.deckConfig.extraFaceCards > 0 ? `+${state.deckConfig.extraFaceCards}花` : ''}·${state.allCards.length}张·顺${state.ruleConfig.minStraightLen}+·对${state.ruleConfig.minPairSeqLen}+·${state.ruleConfig.fourAsBomb ? '四炸' : '四带'}`;
-
   const dealTargets = [
-    { x: 0, y: 210, rot: -6 },   // 自己（下）
-    { x: 340, y: -40, rot: 18 }, // 右家
-    { x: -340, y: -40, rot: -18 }, // 左家
+    { x: 0, y: 200, rot: -5 },
+    { x: 320, y: -30, rot: 16 },
+    { x: -320, y: -30, rot: -16 },
   ];
+
+  // 紧凑剩余牌渲染（结算摊牌或明牌透视共用）
+  const renderMiniHandRows = (cards: Card[], align: 'left' | 'right', rowSize = 10) => {
+    const sorted = sortCardsByRank(cards);
+    const rows: Card[][] = [];
+    for (let i = 0; i < sorted.length; i += rowSize) {
+      rows.push(sorted.slice(i, i + rowSize));
+    }
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: isCompact ? 2 : 3, alignItems: align === 'right' ? 'flex-end' : 'flex-start' }}>
+        {rows.map((row, rIdx) => (
+          <div key={rIdx} style={{ display: 'flex', alignItems: 'center' }}>
+            {row.map((c, cIdx) => (
+              <div key={c.id} style={{ marginLeft: cIdx === 0 ? 0 : isCompact ? -24 : -21, zIndex: cIdx }}>
+                <PlayingCard card={c} size="xs" />
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+    );
+  };
+
+  const renderScoreDelta = (delta: number | undefined, size: 'sm' | 'lg' = 'lg') => {
+    if (delta === undefined) return null;
+    const positive = delta >= 0;
+    return (
+      <motion.span
+        initial={{ scale: 0.7, opacity: 0, y: 6 }}
+        animate={{ scale: 1, opacity: 1, y: 0 }}
+        transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+        style={{
+          fontFamily: 'var(--font-mono)',
+          fontWeight: 800,
+          fontSize: size === 'lg' ? (isCompact ? 20 : 28) : isCompact ? 15 : 20,
+          lineHeight: 1,
+          letterSpacing: '-0.02em',
+          color: positive ? '#ffd166' : 'rgba(220, 224, 232, 0.78)',
+          textShadow: positive
+            ? '0 2px 14px rgba(255, 198, 64, 0.45), 0 1px 0 rgba(0,0,0,0.55)'
+            : '0 2px 10px rgba(0,0,0,0.5)',
+        }}
+      >
+        {formatSignedScore(delta)}
+      </motion.span>
+    );
+  };
 
   const renderOpponentSeat = (player: typeof rightAi, side: 'left' | 'right') => {
     const isActive =
       (state.phase === 'bidding' && state.biddingTurn === player.id) ||
       (state.phase === 'playing' && state.currentTurn === player.id);
+    const totalScore = sessionScores[player.id] ?? 0;
+    const delta = isFinished ? state.lastScoreDeltas?.[player.id] : undefined;
+    const shortName = player.name.replace(/^.*?·\s*/, '');
+    const showBubble = !isFinished && Boolean(player.lastAction);
+    const showPlayed = !isFinished && player.lastCards.length > 0;
 
     return (
       <div
         style={{
           display: 'flex',
-          flexDirection: 'column',
-          alignItems: side === 'left' ? 'flex-start' : 'flex-end',
-          gap: isCompact ? 5 : 10,
-          width: isCompact ? 156 : 240,
+          alignItems: 'flex-start',
+          flexDirection: side === 'right' ? 'row-reverse' : 'row',
+          gap: isCompact ? 8 : 14,
           position: 'relative',
         }}
       >
-        {/* 玩家信息徽章 */}
+        {/* 仿 JJ：垂直紧凑头像卡（头像 + 名字 + 累计积分 + 剩张角标） */}
         <div
           style={{
             display: 'flex',
+            flexDirection: 'column',
             alignItems: 'center',
-            gap: isCompact ? 6 : 10,
-            flexDirection: side === 'right' ? 'row-reverse' : 'row',
-            padding: isCompact ? '5px 8px' : '8px 12px',
-            borderRadius: isCompact ? 11 : 14,
-            background: isActive ? 'rgba(216,183,116,0.14)' : 'var(--glass-bg)',
-            border: `1px solid ${isActive ? 'var(--accent-border)' : 'var(--glass-border)'}`,
-            backdropFilter: 'blur(12px)',
-            boxShadow: isActive ? '0 0 24px rgba(216,183,116,0.18)' : '0 8px 24px rgba(0,0,0,0.22)',
-            transition: 'all 0.25s ease',
+            gap: isCompact ? 2 : 4,
+            width: isCompact ? 60 : 78,
+            flexShrink: 0,
           }}
         >
           <div
             style={{
-              width: isCompact ? 28 : 38,
-              height: isCompact ? 28 : 38,
-              borderRadius: isCompact ? 8 : 12,
+              position: 'relative',
+              width: isCompact ? 42 : 54,
+              height: isCompact ? 42 : 54,
+              borderRadius: isCompact ? 11 : 14,
               background: player.isLandlord
-                ? 'linear-gradient(145deg, #e2c583, #a87f35)'
-                : 'linear-gradient(145deg, rgba(255,255,255,0.14), rgba(255,255,255,0.05))',
+                ? 'linear-gradient(145deg, #ecc977, #a87b2d)'
+                : 'linear-gradient(145deg, rgba(255,255,255,0.16), rgba(255,255,255,0.06))',
+              border: `2px solid ${
+                isActive ? '#ffd166' : player.isLandlord ? 'rgba(255,216,120,0.85)' : 'var(--glass-border)'
+              }`,
               color: player.isLandlord ? '#18140d' : 'var(--text-main)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
               fontWeight: 700,
-              fontSize: isCompact ? 12 : 14,
-              flexShrink: 0,
+              fontSize: isCompact ? 15 : 19,
+              boxShadow: isActive
+                ? '0 0 20px rgba(255, 209, 102, 0.45)'
+                : '0 8px 20px rgba(0,0,0,0.32)',
+              transition: 'all 0.2s ease',
             }}
           >
-            {player.isLandlord ? <Crown size={isCompact ? 14 : 18} /> : player.name.slice(-2, -1)}
-          </div>
+            {player.isLandlord ? <Crown size={isCompact ? 20 : 25} /> : shortName.slice(0, 1)}
 
-          <div style={{ textAlign: side === 'right' ? 'right' : 'left' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: isCompact ? 4 : 6, flexDirection: side === 'right' ? 'row-reverse' : 'row' }}>
-              <span style={{ fontSize: isCompact ? 11.5 : 13, fontWeight: 600, whiteSpace: 'nowrap' }}>
-                {isCompact ? player.name.replace(/^.*?·\s*/, '') : player.name}
-              </span>
-              {player.isLandlord && (
-                <span style={{ fontSize: 9, padding: '1px 4px', borderRadius: 4, background: 'var(--accent)', color: '#17130b', fontWeight: 700 }}>
-                  地主
-                </span>
-              )}
-            </div>
-            <div style={{ fontSize: isCompact ? 10 : 11, color: 'var(--text-muted)', fontFamily: 'var(--font-mono)', marginTop: 1 }}>
-              剩 {player.hand.length} 张
-            </div>
-          </div>
-        </div>
-
-        {/* 手牌背叠 / 明牌（紧凑双排叠放，28张也不往下挤压） */}
-        {effectiveReveal && state.phase !== 'dealing' && state.phase !== 'setup' ? (
-          (() => {
-            const revealed = sortCardsByRank(player.hand);
-            const rowSize = 14;
-            const rows: Card[][] = [];
-            for (let i = 0; i < revealed.length; i += rowSize) {
-              rows.push(revealed.slice(i, i + rowSize));
-            }
-            return (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: isCompact ? 2 : 4, alignItems: side === 'right' ? 'flex-end' : 'flex-start' }}>
-                {rows.map((row, rIdx) => (
-                  <div key={rIdx} style={{ display: 'flex', alignItems: 'center' }}>
-                    {row.map((c, cIdx) => (
-                      <div key={c.id} style={{ marginLeft: cIdx === 0 ? 0 : isCompact ? -24 : -18, zIndex: cIdx }}>
-                        <PlayingCard card={c} size="xs" />
-                      </div>
-                    ))}
-                  </div>
-                ))}
-              </div>
-            );
-          })()
-        ) : !isCompact ? (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexDirection: side === 'right' ? 'row-reverse' : 'row', padding: '0 4px' }}>
-            <div style={{ position: 'relative', width: 52, height: 64 }}>
-              {Array.from({ length: Math.min(4, player.hand.length) }).map((_, i) => (
-                <CardBack
-                  key={i}
-                  width={42}
-                  height={58}
-                  style={{ position: 'absolute', left: i * 3, top: i * 1.5 }}
-                />
-              ))}
-            </div>
-            {player.hand.length > 0 && player.hand.length <= 2 && (
-              <span
+            {/* 剩余牌数小徽章（贴在头像内侧下角，直观不占地） */}
+            {state.phase !== 'setup' && state.phase !== 'dealing' && !isFinished && (
+              <div
                 style={{
-                  fontSize: 10,
-                  padding: '2px 7px',
-                  borderRadius: 999,
-                  background: 'var(--crimson-soft)',
-                  border: '1px solid rgba(201,74,74,0.45)',
-                  color: '#f7c1c1',
-                  fontWeight: 600,
+                  position: 'absolute',
+                  bottom: -4,
+                  [side === 'left' ? 'right' : 'left']: -6,
+                  minWidth: isCompact ? 18 : 22,
+                  height: isCompact ? 16 : 18,
+                  padding: '0 4px',
+                  borderRadius: 6,
+                  background: player.hand.length <= 2 ? '#b92d35' : 'rgba(12, 22, 22, 0.94)',
+                  border: `1px solid ${player.hand.length <= 2 ? '#ff9f9f' : 'var(--accent-border)'}`,
+                  color: player.hand.length <= 2 ? '#fff' : 'var(--accent)',
+                  fontSize: isCompact ? 10 : 11,
+                  fontWeight: 700,
+                  fontFamily: 'var(--font-mono)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  boxShadow: '0 2px 6px rgba(0,0,0,0.45)',
                 }}
+                title={`剩余 ${player.hand.length} 张`}
               >
-                警报 · {player.hand.length}张
-              </span>
+                {player.hand.length}
+              </div>
             )}
           </div>
-        ) : null}
 
-        {/* AI 动作气泡 & 理由（调试时很有用） */}
-        <AnimatePresence mode="wait">
-          {player.lastAction && (
-            <motion.div
-              key={`${player.id}-${player.lastAction}-${player.lastCards.map((c) => c.id).join(',')}`}
-              initial={{ opacity: 0, y: 4, scale: 0.96 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.96, transition: { duration: 0.12 } }}
-              transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-              style={{
-                padding: '4px 10px',
-                borderRadius: 999,
-                fontSize: 11,
-                fontWeight: 600,
-                background: player.lastAction === '不出' ? 'rgba(255,255,255,0.08)' : 'rgba(216,183,116,0.16)',
-                border: `1px solid ${player.lastAction === '不出' ? 'rgba(255,255,255,0.14)' : 'var(--accent-border)'}`,
-                color: player.lastAction === '不出' ? 'var(--text-muted)' : 'var(--accent)',
-              }}
-            >
-              {player.lastAction}
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        {/* 对手当前出的牌（置于头像侧方空白槽位，紧凑叠排不遮挡明牌也不在中间撞车） */}
-        <div
-          style={{
-            position: 'absolute',
-            top: isCompact ? 50 : -10,
-            [side === 'left' ? 'left' : 'right']: isCompact ? 8 : 224,
-            display: 'flex',
-            alignItems: 'center',
-            pointerEvents: 'none',
-            minHeight: isCompact ? 52 : 74,
-            zIndex: 14,
-          }}
-        >
-          <AnimatePresence mode="popLayout">
-            {player.lastCards.length > 0 && (
-              <motion.div
-                key={`played-${player.id}-${player.lastCards.map((c) => c.id).join(',')}`}
-                initial={{ opacity: 0, scale: 0.86, x: side === 'left' ? -28 : 28 }}
-                animate={{ opacity: 1, scale: 1, x: 0 }}
-                exit={{ opacity: 0, scale: 0.92, transition: { duration: 0.14 } }}
-                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-                style={{ display: 'flex' }}
-              >
-                {player.lastCards.map((c, idx) => (
-                  <div key={c.id} style={{ marginLeft: idx === 0 ? 0 : isCompact ? -20 : -33, zIndex: idx }}>
-                    <PlayingCard card={c} size={isCompact ? 'xs' : 'sm'} />
-                  </div>
-                ))}
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </div>
-
-        {effectiveReveal && player.lastReason && (
           <div
             style={{
-              fontSize: 10,
-              color: 'var(--text-dim)',
-              maxWidth: 220,
-              paddingLeft: side === 'left' ? 4 : 0,
-              paddingRight: side === 'right' ? 4 : 0,
-              textAlign: side === 'right' ? 'right' : 'left',
-              lineHeight: 1.35,
+              fontSize: isCompact ? 10.5 : 12,
+              fontWeight: 600,
+              color: 'var(--text-main)',
+              whiteSpace: 'nowrap',
+              maxWidth: isCompact ? 68 : 92,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              textShadow: '0 1px 4px rgba(0,0,0,0.55)',
             }}
           >
-            ↳ {player.lastReason}
+            {isCompact ? shortName : player.name}
           </div>
-        )}
+
+          {/* 累计总积分（仿 JJ 头像正下方金色数字） */}
+          <div
+            style={{
+              fontSize: isCompact ? 10.5 : 12,
+              fontFamily: 'var(--font-mono)',
+              fontWeight: 700,
+              color: totalScore < 0 ? '#e59f9f' : '#ffd166',
+              lineHeight: 1.1,
+              textShadow: '0 1px 4px rgba(0,0,0,0.55)',
+            }}
+            title="多局累计积分"
+          >
+            {totalScore}
+          </div>
+        </div>
+
+        {/* 头像内侧：气泡 / 打出的牌 / 结算余牌与得分 / 明牌 */}
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: side === 'right' ? 'flex-end' : 'flex-start',
+            gap: isCompact ? 4 : 6,
+            paddingTop: 2,
+          }}
+        >
+          {/* 结算态：直接展示 +/- 分数与剩余牌（仿 JJ 截图 3） */}
+          {isFinished ? (
+            <>
+              {renderScoreDelta(delta)}
+              {player.hand.length > 0 && renderMiniHandRows(player.hand, side, isCompact ? 8 : 10)}
+            </>
+          ) : (
+            <>
+              {/* 气泡 + 打出的牌 */}
+              <AnimatePresence mode="wait">
+                {showBubble && (
+                  <motion.div
+                    key={`${player.id}-${player.lastAction}-${player.lastCards.map((c) => c.id).join(',')}`}
+                    initial={{ opacity: 0, scale: 0.9, x: side === 'left' ? -8 : 8 }}
+                    animate={{ opacity: 1, scale: 1, x: 0 }}
+                    exit={{ opacity: 0, scale: 0.9, transition: { duration: 0.1 } }}
+                    transition={{ duration: 0.15 }}
+                    style={{
+                      padding: isCompact ? '3px 9px' : '4px 12px',
+                      borderRadius: 999,
+                      fontSize: isCompact ? 11 : 12,
+                      fontWeight: 700,
+                      whiteSpace: 'nowrap',
+                      background:
+                        player.lastAction === '不出' || player.lastAction === '不叫' || player.lastAction === '不抢'
+                          ? 'rgba(255,255,255,0.12)'
+                          : 'rgba(244, 232, 198, 0.92)',
+                      color:
+                        player.lastAction === '不出' || player.lastAction === '不叫' || player.lastAction === '不抢'
+                          ? 'var(--text-main)'
+                          : '#3a2b0d',
+                      border: `1px solid ${
+                        player.lastAction === '不出' || player.lastAction === '不叫' || player.lastAction === '不抢'
+                          ? 'rgba(255,255,255,0.22)'
+                          : 'rgba(216,183,116,0.9)'
+                      }`,
+                      boxShadow: '0 4px 12px rgba(0,0,0,0.28)',
+                    }}
+                  >
+                    {player.lastAction}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              <AnimatePresence mode="popLayout">
+                {showPlayed && (
+                  <motion.div
+                    key={`played-${player.id}-${player.lastCards.map((c) => c.id).join(',')}`}
+                    initial={{ opacity: 0, scale: 0.88, x: side === 'left' ? -20 : 20 }}
+                    animate={{ opacity: 1, scale: 1, x: 0 }}
+                    exit={{ opacity: 0, scale: 0.92, transition: { duration: 0.12 } }}
+                    transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                    style={{ display: 'flex' }}
+                  >
+                    {player.lastCards.map((c, idx) => (
+                      <div key={c.id} style={{ marginLeft: idx === 0 ? 0 : isCompact ? -20 : -32, zIndex: idx }}>
+                        <PlayingCard card={c} size={isCompact ? 'xs' : 'sm'} />
+                      </div>
+                    ))}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              {effectiveReveal && state.phase !== 'dealing' && state.phase !== 'setup' && (
+                <div style={{ marginTop: 2 }}>{renderMiniHandRows(player.hand, side, 12)}</div>
+              )}
+            </>
+          )}
+        </div>
       </div>
     );
   };
 
+  const humanTotalScore = sessionScores[humanSeat] ?? 0;
+  const humanDelta = isFinished ? state.lastScoreDeltas?.[humanSeat] : undefined;
+  const humanShortName = human.name.replace(/^.*?·\s*/, '');
+
   return (
-    <div key={shakeKey} className={`felt-stage ${state.lastBanner && (state.lastBanner.tone === 'crimson' || state.lastBanner.tone === 'gold') && state.phase === 'playing' ? 'shake' : ''}`}>
+    <div
+      key={shakeKey}
+      className={`felt-stage ${
+        state.lastBanner &&
+        (state.lastBanner.tone === 'crimson' || state.lastBanner.tone === 'gold') &&
+        state.phase === 'playing'
+          ? 'shake'
+          : ''
+      }`}
+    >
       {/* 顶部极简工具条 */}
       <header
         style={{
@@ -454,77 +549,57 @@ export const GameTable: React.FC<GameTableProps> = ({
           right: 0,
           zIndex: 30,
           padding: isCompact
-            ? '6px max(10px, env(safe-area-inset-right)) 6px max(10px, env(safe-area-inset-left))'
-            : '12px 18px',
+            ? '5px max(10px, env(safe-area-inset-right)) 4px max(10px, env(safe-area-inset-left))'
+            : '10px 18px',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          gap: isCompact ? 6 : 12,
+          gap: isCompact ? 6 : 10,
           pointerEvents: 'none',
         }}
       >
-        {/* 左侧信息胶囊 */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: isCompact ? 4 : 6, pointerEvents: 'auto', flexWrap: 'nowrap', minWidth: 0, flex: '1 1 auto', overflow: 'hidden' }}>
+        {/* 左侧：返回实验台 + 一键快速下一局 */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: isCompact ? 4 : 6, pointerEvents: 'auto', flexShrink: 0 }}>
           <button
             className="btn-glass"
-            style={{ padding: isCompact ? '4px 8px' : '5px 10px', fontSize: isCompact ? 11 : 12, fontWeight: 600 }}
+            style={{ padding: isCompact ? '4px 8px' : '5px 11px', fontSize: isCompact ? 11 : 12, fontWeight: 600 }}
             onClick={onOpenSetup}
             title="回到开局配置大厅"
           >
             实验台
           </button>
-          {!isCompact && (
-            <div
+          {!replayControl && state.phase !== 'setup' && (
+            <button
+              className="btn-glass"
+              disabled={isGuest}
               style={{
-                padding: '5px 9px',
-                borderRadius: 999,
-                fontSize: 10.5,
-                color: 'var(--text-muted)',
-                background: 'var(--glass-bg)',
-                border: '1px solid var(--glass-border)',
-                backdropFilter: 'blur(12px)',
-                fontFamily: 'var(--font-mono)',
-                whiteSpace: 'nowrap',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                minWidth: 0,
-              }}
-              title={ruleSummary}
-            >
-              {ruleSummary}
-            </div>
-          )}
-          {state.phase !== 'setup' && (
-            <div
-              style={{
-                padding: isCompact ? '4px 7px' : '5px 8px',
-                borderRadius: 999,
-                fontSize: 10.5,
+                padding: isCompact ? '4px 8px' : '5px 11px',
+                fontSize: isCompact ? 11 : 12,
+                fontWeight: 600,
+                borderColor: 'var(--accent-border)',
                 color: 'var(--accent)',
-                background: 'var(--accent-soft)',
-                border: '1px solid var(--accent-border)',
-                fontFamily: 'var(--font-mono)',
-                whiteSpace: 'nowrap',
-                flexShrink: 0,
               }}
+              onClick={onRedeal}
+              title={isGuest ? '联机模式由房主控制开下一局' : '立即重开 / 快速下一局'}
             >
-              R{state.round}·{state.multiplier}×
-            </div>
+              <RotateCcw size={isCompact ? 11 : 12} />
+              <span>下一局</span>
+            </button>
           )}
         </div>
 
         {/* 右侧控制按钮 */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: isCompact ? 4 : 5, pointerEvents: 'auto', flexShrink: 0, marginLeft: isCompact ? 4 : 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: isCompact ? 3.5 : 5, pointerEvents: 'auto', flexShrink: 0 }}>
           <button
             className="btn-glass"
             style={{
-              padding: isCompact ? '4px 7px' : '6px 10px',
+              padding: isCompact ? '4px 6.5px' : '5px 10px',
               fontSize: isCompact ? 11 : 12,
               borderColor: multiplayerRoomCode ? 'var(--accent-border)' : undefined,
               color: multiplayerRoomCode ? 'var(--accent)' : undefined,
             }}
             onClick={onOpenMultiplayer}
-            title="4 位房间码联机（含 AI 补位）"
+            title="4 位房间码联机"
           >
             <Wifi size={13} />
             {!isCompact && <span>{multiplayerRoomCode ? `房 ${multiplayerRoomCode}` : '联机'}</span>}
@@ -532,139 +607,201 @@ export const GameTable: React.FC<GameTableProps> = ({
           <button
             className="btn-glass"
             style={{
-              padding: isCompact ? '4px 7px' : '6px 10px',
+              padding: isCompact ? '4px 6.5px' : '5px 10px',
               fontSize: isCompact ? 11 : 12,
               borderColor: replayControl ? 'var(--accent-border)' : undefined,
               color: replayControl ? 'var(--accent)' : undefined,
             }}
             onClick={onOpenReplayList}
-            title="打开历史对局与回放中心"
+            title="历史对局与回放"
           >
             <History size={13} />
             {!isCompact && <span>回放</span>}
           </button>
           <button
             className={trackerOpen ? 'btn-primary' : 'btn-glass'}
-            style={{ padding: isCompact ? '4px 7px' : '6px 11px', fontSize: isCompact ? 11 : 12 }}
+            style={{ padding: isCompact ? '4px 6.5px' : '5px 10px', fontSize: isCompact ? 11 : 12 }}
             onClick={() => setTrackerOpen((v) => !v)}
-            title="一键打开/收起悬浮记牌器"
+            title="实时记牌器"
           >
             <LayoutGrid size={13} />
             {!isCompact && <span>记牌器</span>}
           </button>
           {!isMultiplayer && (
-            <button className="btn-glass" style={{ padding: isCompact ? '4px 7px' : '6px 10px', fontSize: isCompact ? 11 : 12 }} onClick={onToggleReveal} title="明牌透视调试">
+            <button
+              className="btn-glass"
+              style={{ padding: isCompact ? '4px 6.5px' : '5px 10px', fontSize: isCompact ? 11 : 12 }}
+              onClick={onToggleReveal}
+              title="明牌透视调试"
+            >
               {revealHands ? <EyeOff size={13} /> : <Eye size={13} />}
               {!isCompact && <span>{revealHands ? '隐藏' : '明牌'}</span>}
             </button>
           )}
-          <button className="btn-glass" style={{ padding: isCompact ? '4px 7px' : '6px 10px', fontSize: isCompact ? 11 : 12 }} disabled={state.history.length === 0 || isMultiplayer} onClick={onUndo} title="悔牌/回退上一手">
-            <Undo2 size={13} />
-          </button>
-          <button className="btn-glass" style={{ padding: isCompact ? '4px 7px' : '6px 10px', fontSize: isCompact ? 11 : 12 }} onClick={onCycleTheme} title={`切换桌布主题（当前：${THEME_NAMES[theme]}）`}>
+          {!isMultiplayer && (
+            <button
+              className="btn-glass"
+              style={{ padding: isCompact ? '4px 6.5px' : '5px 10px', fontSize: isCompact ? 11 : 12 }}
+              disabled={state.history.length === 0}
+              onClick={onUndo}
+              title="悔牌"
+            >
+              <Undo2 size={13} />
+            </button>
+          )}
+          <button
+            className="btn-glass"
+            style={{ padding: isCompact ? '4px 6.5px' : '5px 10px', fontSize: isCompact ? 11 : 12 }}
+            onClick={onCycleTheme}
+            title={`桌布主题：${THEME_NAMES[theme]}`}
+          >
             <Palette size={13} />
             {!isCompact && <span>{THEME_NAMES[theme]}</span>}
           </button>
           <button
             className="btn-glass"
             style={{
-              padding: isCompact ? '4px 7px' : '6px 10px',
+              padding: isCompact ? '4px 6.5px' : '5px 10px',
               fontSize: isCompact ? 11 : 12,
               borderColor: musicStyle !== 'off' ? 'var(--accent-border)' : undefined,
               color: musicStyle !== 'off' ? 'var(--accent)' : undefined,
             }}
             onClick={onCycleMusic}
-            title={`点击切换背景音乐风格（当前：${MUSIC_STYLE_LABELS[musicStyle]}）`}
+            title={`背景音乐：${MUSIC_STYLE_LABELS[musicStyle]}`}
           >
             <Music size={13} />
             {!isCompact && <span>{MUSIC_STYLE_LABELS[musicStyle]}</span>}
           </button>
-          <button className="btn-glass" style={{ padding: isCompact ? '4px 7px' : '6px 10px', fontSize: isCompact ? 11 : 12 }} onClick={onToggleMute} title="音效静音开关">
+          <button
+            className="btn-glass"
+            style={{ padding: isCompact ? '4px 6.5px' : '5px 10px', fontSize: isCompact ? 11 : 12 }}
+            onClick={onToggleMute}
+            title="静音开关"
+          >
             {muted ? <VolumeX size={13} /> : <Volume2 size={13} />}
           </button>
           {!isNativeApp && (
             <button
               className="btn-glass"
               style={{
-                padding: isCompact ? '4px 7px' : '6px 10px',
+                padding: isCompact ? '4px 6.5px' : '5px 10px',
                 fontSize: isCompact ? 11 : 12,
                 borderColor: isFullscreen ? 'var(--accent-border)' : undefined,
                 color: isFullscreen ? 'var(--accent)' : undefined,
               }}
               onClick={toggleFullscreen}
-              title={isFullscreen ? '退出全屏' : '全屏游玩（隐藏手机浏览器地址栏）'}
+              title={isFullscreen ? '退出全屏' : '全屏'}
             >
               {isFullscreen ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
-              {isCompact && <span>{isFullscreen ? '退出' : '全屏'}</span>}
             </button>
           )}
-          <button className="btn-primary" style={{ padding: isCompact ? '4px 10px' : '6px 14px', fontSize: isCompact ? 11 : 12 }} onClick={onOpenDrawer}>
+          <button
+            className="btn-primary"
+            style={{ padding: isCompact ? '4px 9px' : '5px 13px', fontSize: isCompact ? 11 : 12 }}
+            onClick={onOpenDrawer}
+          >
             <SlidersHorizontal size={12} /> {isCompact ? '规则' : '规则面板'}
           </button>
         </div>
       </header>
 
-      {/* 顶部中央底牌槽 */}
+      {/* 顶部中央：仿 JJ「基数 · 倍数 · 场分」胶囊 + 地主底牌（无冗余文字） */}
       <div
         style={{
           position: 'absolute',
-          top: isCompact ? 34 : 54,
+          top: isCompact ? 32 : 48,
           left: '50%',
           transform: 'translateX(-50%)',
-          zIndex: 15,
+          zIndex: 18,
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
-          gap: isCompact ? 2 : 6,
+          gap: isCompact ? 3 : 6,
         }}
       >
+        {/* 可点击打开多局计分板 */}
+        <button
+          type="button"
+          onClick={() => setScoreBoardOpen((v) => !v)}
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: isCompact ? 8 : 12,
+            padding: isCompact ? '2px 10px' : '4px 14px',
+            borderRadius: 999,
+            border: '1px solid var(--accent-border)',
+            background: 'rgba(10, 18, 18, 0.72)',
+            backdropFilter: 'blur(10px)',
+            cursor: 'pointer',
+            fontSize: isCompact ? 10.5 : 12,
+            fontFamily: 'var(--font-mono)',
+            color: 'var(--text-main)',
+            whiteSpace: 'nowrap',
+            boxShadow: '0 4px 14px rgba(0,0,0,0.28)',
+          }}
+          title="点击查看多局积分战绩"
+        >
+          <span>
+            基数:<strong style={{ color: '#ffd166', marginLeft: 3 }}>{state.baseScore}</strong>
+          </span>
+          <span>
+            倍数:<strong style={{ color: '#ffd166', marginLeft: 3 }}>{state.multiplier}</strong>
+          </span>
+          <span>
+            场分:<strong style={{ color: 'var(--accent)', marginLeft: 3 }}>{tableStake}</strong>
+          </span>
+          {!isCompact && scoreHistory.length > 0 && (
+            <span style={{ color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+              <Trophy size={11} color="#ffd166" /> {scoreHistory.length}局
+            </span>
+          )}
+        </button>
+
+        {/* 底牌 */}
         <div
           style={{
             display: 'flex',
-            gap: isCompact ? 4 : 8,
-            padding: isCompact ? '3px 6px' : '8px 12px',
-            borderRadius: isCompact ? 10 : 16,
-            background: 'rgba(0,0,0,0.22)',
+            gap: isCompact ? 3 : 7,
+            padding: isCompact ? '2px 5px' : '6px 10px',
+            borderRadius: isCompact ? 9 : 14,
+            background: 'rgba(0,0,0,0.24)',
             border: '1px solid rgba(255,255,255,0.08)',
             backdropFilter: 'blur(8px)',
           }}
         >
           {state.bottomCards.length === 0
-            ? Array.from({ length: 3 }).map((_, i) => <CardBack key={i} width={isCompact ? 28 : 52} height={isCompact ? 40 : 74} />)
+            ? Array.from({ length: 3 }).map((_, i) => (
+                <CardBack key={i} width={isCompact ? 26 : 48} height={isCompact ? 36 : 68} />
+              ))
             : state.bottomCards.map((c, idx) =>
                 state.landlordId === null ? (
-                  <CardBack key={c.id} width={isCompact ? 28 : 52} height={isCompact ? 40 : 74} />
+                  <CardBack key={c.id} width={isCompact ? 26 : 48} height={isCompact ? 36 : 68} />
                 ) : (
                   <motion.div
                     key={c.id}
                     initial={{ rotateY: 90, opacity: 0.4, scale: 0.9 }}
                     animate={{ rotateY: 0, opacity: 1, scale: 1 }}
-                    transition={{ delay: idx * 0.08, duration: 0.35 }}
+                    transition={{ delay: idx * 0.06, duration: 0.28 }}
                   >
                     <PlayingCard card={c} size={isCompact ? 'xs' : 'sm'} />
                   </motion.div>
                 )
               )}
         </div>
-        {!isCompact && (
-          <span style={{ fontSize: 11, color: 'var(--text-dim)', letterSpacing: '0.08em' }}>
-            {state.landlordId === null ? '底牌（定地主后翻开）' : `地主底牌 · ${state.bottomCards.length} 张`}
-          </span>
-        )}
       </div>
 
-      {/* 左右 AI 座位 */}
+      {/* 左右对手座位（仿 JJ 高位布局，内侧展示气泡/出牌/结算分数） */}
       <div
         style={{
           position: 'absolute',
-          top: isCompact ? 42 : '23%',
-          left: isCompact ? 'max(10px, env(safe-area-inset-left))' : 26,
-          right: isCompact ? 'max(10px, env(safe-area-inset-right))' : 26,
+          top: isCompact ? 42 : 124,
+          left: isCompact ? 'max(10px, env(safe-area-inset-left))' : 28,
+          right: isCompact ? 'max(10px, env(safe-area-inset-right))' : 28,
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'flex-start',
           pointerEvents: 'none',
-          zIndex: 10,
+          zIndex: 11,
         }}
       >
         <div style={{ pointerEvents: 'auto' }}>{renderOpponentSeat(leftAi, 'left')}</div>
@@ -685,8 +822,8 @@ export const GameTable: React.FC<GameTableProps> = ({
               pointerEvents: 'none',
             }}
           >
-            <CardBack width={64} height={90} style={{ position: 'relative', zIndex: 2 }} />
-            {Array.from({ length: 18 }).map((_, i) => {
+            <CardBack width={60} height={84} style={{ position: 'relative', zIndex: 2 }} />
+            {Array.from({ length: 16 }).map((_, i) => {
               const target = dealTargets[i % 3];
               return (
                 <motion.div
@@ -700,60 +837,53 @@ export const GameTable: React.FC<GameTableProps> = ({
                     opacity: [0, 1, 1, 0],
                   }}
                   transition={{
-                    duration: 0.56,
-                    delay: i * 0.042,
+                    duration: 0.48,
+                    delay: i * 0.036,
                     ease: [0.22, 1, 0.36, 1],
                   }}
                   style={{ position: 'absolute' }}
                 >
-                  <CardBack width={56} height={80} />
+                  <CardBack width={52} height={74} />
                 </motion.div>
               );
             })}
-            <div
-              style={{
-                position: 'absolute',
-                top: '62%',
-                fontSize: 12,
-                letterSpacing: '0.16em',
-                color: 'var(--accent)',
-                opacity: 0.9,
-              }}
-            >
-              正在派发 {state.allCards.length} 张牌…
-            </div>
           </div>
         )}
       </AnimatePresence>
 
-      {/* 牌型/事件扫光横幅（外层纯 flex 居中，杜绝 Framer Motion transform 偏移） */}
+      {/* 牌型瞬时横幅（外层纯 flex 居中，绝不遮挡底部出牌区） */}
       <AnimatePresence>
         {toastBanner && (
           <div
             style={{
               position: 'fixed',
-              top: 64,
+              top: isCompact ? 98 : 172,
               left: 0,
               right: 0,
               display: 'flex',
               justifyContent: 'center',
-              zIndex: 80,
+              zIndex: 70,
               pointerEvents: 'none',
             }}
           >
             <motion.div
               key={toastBanner.id}
-              initial={{ opacity: 0, y: 10, scale: 0.9 }}
+              initial={{ opacity: 0, y: 8, scale: 0.92 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -12, scale: 0.95 }}
-              transition={{ duration: 0.24 }}
+              exit={{ opacity: 0, y: -8, scale: 0.95 }}
+              transition={{ duration: 0.18 }}
               style={{
-                padding: '7px 20px',
+                padding: isCompact ? '4px 14px' : '6px 18px',
                 borderRadius: 999,
                 whiteSpace: 'nowrap',
-                fontSize: toastBanner.tone === 'crimson' || toastBanner.tone === 'gold' ? 18 : 13,
+                fontSize:
+                  toastBanner.tone === 'crimson' || toastBanner.tone === 'gold'
+                    ? isCompact
+                      ? 14
+                      : 17
+                    : 12,
                 fontWeight: 700,
-                letterSpacing: '0.08em',
+                letterSpacing: '0.06em',
                 backdropFilter: 'blur(12px)',
                 color:
                   toastBanner.tone === 'gold'
@@ -765,10 +895,10 @@ export const GameTable: React.FC<GameTableProps> = ({
                     : 'var(--text-main)',
                 background:
                   toastBanner.tone === 'crimson'
-                    ? 'rgba(130, 24, 30, 0.78)'
+                    ? 'rgba(130, 24, 30, 0.82)'
                     : toastBanner.tone === 'gold'
-                    ? 'rgba(110, 78, 22, 0.78)'
-                    : 'rgba(12, 22, 22, 0.84)',
+                    ? 'rgba(110, 78, 22, 0.82)'
+                    : 'rgba(12, 22, 22, 0.85)',
                 border: `1px solid ${
                   toastBanner.tone === 'crimson'
                     ? 'rgba(255,140,140,0.45)'
@@ -776,7 +906,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                     ? 'rgba(235,195,110,0.52)'
                     : 'rgba(255,255,255,0.16)'
                 }`,
-                boxShadow: '0 16px 40px rgba(0,0,0,0.36)',
+                boxShadow: '0 12px 30px rgba(0,0,0,0.36)',
               }}
             >
               {toastBanner.text}
@@ -785,158 +915,354 @@ export const GameTable: React.FC<GameTableProps> = ({
         )}
       </AnimatePresence>
 
-      {/* 自己刚打出的牌（底部上方中央） */}
-      <div
-        style={{
-          position: 'absolute',
-          bottom: isCompact ? 156 : 242,
-          left: '50%',
-          transform: 'translateX(-50%)',
-          display: 'flex',
-          alignItems: 'center',
-          minHeight: isCompact ? 52 : 74,
-          zIndex: 12,
-          pointerEvents: 'none',
-        }}
-      >
-        <AnimatePresence mode="popLayout">
-          {human.lastCards.length > 0 && (
-            <motion.div
-              key={`human-played-${human.lastCards.map((c) => c.id).join(',')}`}
-              initial={{ opacity: 0, y: 26, scale: 0.88 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.92, transition: { duration: 0.14 } }}
-              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-              style={{ display: 'flex' }}
-            >
-              {human.lastCards.map((c, idx) => (
-                <div key={c.id} style={{ marginLeft: idx === 0 ? 0 : isCompact ? -18 : -28, zIndex: idx }}>
-                  <PlayingCard card={c} size={isCompact ? 'xs' : 'sm'} />
-                </div>
-              ))}
-            </motion.div>
-          )}
-        </AnimatePresence>
-      </div>
+      {/* 自己刚打出的牌（纯净无文字遮挡，位于牌桌中央偏下，远离右侧操作按钮） */}
+      {!isFinished && (
+        <div
+          style={{
+            position: 'absolute',
+            bottom: handTopFromBottom + (isCompact ? 46 : 70),
+            left: '50%',
+            transform: 'translateX(-50%)',
+            display: 'flex',
+            alignItems: 'center',
+            minHeight: isCompact ? 52 : 74,
+            zIndex: 13,
+            pointerEvents: 'none',
+          }}
+        >
+          <AnimatePresence mode="popLayout">
+            {human.lastCards.length > 0 && (
+              <motion.div
+                key={`human-played-${human.lastCards.map((c) => c.id).join(',')}`}
+                initial={{ opacity: 0, y: 20, scale: 0.88 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.92, transition: { duration: 0.12 } }}
+                transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                style={{ display: 'flex' }}
+              >
+                {human.lastCards.map((c, idx) => (
+                  <div key={c.id} style={{ marginLeft: idx === 0 ? 0 : isCompact ? -18 : -28, zIndex: idx }}>
+                    <PlayingCard card={c} size={isCompact ? 'xs' : 'sm'} />
+                  </div>
+                ))}
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+      )}
 
-      {/* 底部操作区与手牌扇面 */}
-      <div
-        style={{
-          position: 'absolute',
-          left: 0,
-          right: 0,
-          bottom: isCompact ? 4 : 14,
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          gap: isCompact ? 3 : 8,
-          zIndex: 20,
-        }}
-      >
-        {/* 叫/抢地主 或 出牌操作条 或 回放控制条 */}
-        <div style={{ minHeight: isCompact ? 30 : 42, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: isCompact ? 6 : 10, flexWrap: 'wrap' }}>
-          {replayControl ? (
-            <div
+      {/* 自己的「不出」气泡（仅在不出且非结算态短暂出现在左下中央，绝不盖住牌） */}
+      <AnimatePresence>
+        {!isFinished && human.lastAction === '不出' && human.lastCards.length === 0 && (
+          <motion.div
+            key={`human-pass-${state.round}-${state.passCount}`}
+            initial={{ opacity: 0, scale: 0.9 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.9 }}
+            style={{
+              position: 'absolute',
+              bottom: handTopFromBottom + (isCompact ? 48 : 74),
+              left: '50%',
+              transform: 'translateX(-50%)',
+              padding: isCompact ? '3px 12px' : '5px 15px',
+              borderRadius: 999,
+              fontSize: isCompact ? 11.5 : 13,
+              fontWeight: 700,
+              background: 'rgba(255,255,255,0.12)',
+              border: '1px solid rgba(255,255,255,0.2)',
+              color: 'var(--text-main)',
+              zIndex: 13,
+              pointerEvents: 'none',
+            }}
+          >
+            不出
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* 结算态：中央上方简洁胜负横幅（不遮盖牌桌与三家余牌） */}
+      <AnimatePresence>
+        {!replayControl && isFinished && state.winnerId !== null && (
+          <div
+            style={{
+              position: 'fixed',
+              top: isCompact ? 98 : 178,
+              left: 0,
+              right: 0,
+              display: 'flex',
+              justifyContent: 'center',
+              zIndex: 35,
+              pointerEvents: 'none',
+            }}
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.85, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.92 }}
+              transition={{ type: 'spring', stiffness: 420, damping: 26 }}
               style={{
                 display: 'flex',
                 alignItems: 'center',
-                gap: 8,
-                padding: '7px 14px',
+                gap: isCompact ? 10 : 14,
+                padding: isCompact ? '6px 18px' : '10px 26px',
                 borderRadius: 999,
-                background: 'var(--glass-bg-strong)',
-                border: '1px solid var(--accent-border)',
-                backdropFilter: 'blur(16px)',
-                boxShadow: '0 12px 32px rgba(0,0,0,0.4)',
-                flexWrap: 'wrap',
-                justifyContent: 'center',
-                maxWidth: '94vw',
+                background: state.players[state.winnerId].isLandlord
+                  ? 'linear-gradient(135deg, rgba(168, 118, 28, 0.92), rgba(108, 72, 16, 0.92))'
+                  : 'linear-gradient(135deg, rgba(28, 116, 86, 0.92), rgba(18, 76, 58, 0.92))',
+                border: `1.5px solid ${
+                  state.players[state.winnerId].isLandlord ? '#ffd97d' : '#8ef0c7'
+                }`,
+                boxShadow: '0 14px 36px rgba(0,0,0,0.45)',
               }}
             >
-              <span style={{ fontSize: 11, color: 'var(--accent)', fontWeight: 600, whiteSpace: 'nowrap' }}>
-                回放 · {replayControl.presetName}
+              <span style={{ fontSize: isCompact ? 16 : 22, fontWeight: 800, color: '#fff', letterSpacing: '0.06em' }}>
+                {state.players[state.winnerId].isLandlord ? '地主胜' : '农民胜'}
               </span>
-              <button className="btn-glass" style={{ padding: '4px 7px' }} disabled={replayControl.step <= 0} onClick={() => replayControl.onSeek(0)} title="回到起点">
-                <SkipBack size={13} />
-              </button>
-              <button className="btn-glass" style={{ padding: '4px 7px' }} disabled={replayControl.step <= 0} onClick={() => replayControl.onSeek(replayControl.step - 1)} title="上一步">
-                <ChevronLeft size={14} />
-              </button>
-              <button className="btn-primary" style={{ padding: '5px 12px', fontSize: 12 }} onClick={replayControl.onTogglePlay}>
-                {replayControl.isPlaying ? <Pause size={13} /> : <Play size={13} fill="currentColor" />}
-                <span>{replayControl.isPlaying ? '暂停' : '播放'}</span>
-              </button>
-              <button className="btn-glass" style={{ padding: '4px 7px' }} disabled={replayControl.step >= replayControl.totalSteps} onClick={() => replayControl.onSeek(replayControl.step + 1)} title="下一步">
-                <ChevronRight size={14} />
-              </button>
-              <button className="btn-glass" style={{ padding: '4px 7px' }} disabled={replayControl.step >= replayControl.totalSteps} onClick={() => replayControl.onSeek(replayControl.totalSteps)} title="跳到终局">
-                <SkipForward size={13} />
-              </button>
-              <div style={{ position: 'relative', display: 'flex', alignItems: 'center', width: 150 }}>
-                <input
-                  type="range"
-                  min={0}
-                  max={replayControl.totalSteps}
-                  value={replayControl.step}
-                  onChange={(e) => replayControl.onSeek(Number(e.target.value))}
-                  style={{ width: '100%', accentColor: '#d8b774', cursor: 'pointer' }}
-                />
-                {replayControl.ruleChangeSteps.map((rs) => (
-                  <button
-                    key={rs}
-                    title={`跳到第 ${rs} 步（当时发生规则热切换）`}
-                    onClick={() => replayControl.onSeek(rs)}
-                    style={{
-                      position: 'absolute',
-                      left: `${replayControl.totalSteps > 0 ? (rs / replayControl.totalSteps) * 100 : 0}%`,
-                      top: -4,
-                      width: 6,
-                      height: 6,
-                      transform: 'translateX(-50%)',
-                      borderRadius: '50%',
-                      border: 'none',
-                      padding: 0,
-                      background: '#f6c37d',
-                      cursor: 'pointer',
-                    }}
+              {state.springType && (
+                <span
+                  style={{
+                    fontSize: isCompact ? 10.5 : 12,
+                    fontWeight: 700,
+                    padding: '2px 8px',
+                    borderRadius: 999,
+                    background: 'rgba(255,255,255,0.2)',
+                    color: '#ffe8a3',
+                  }}
+                >
+                  {state.springType === 'spring' ? '春天 ×2' : '反春 ×2'}
+                </span>
+              )}
+              <span style={{ fontSize: isCompact ? 11 : 12.5, fontFamily: 'var(--font-mono)', color: 'rgba(255,255,255,0.88)' }}>
+                R{state.round} · {state.firstBombRound ? `首炸R${state.firstBombRound}` : '无炸'} · {tableStake}分
+              </span>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* 叫地主 / 抢地主 / 回放控制条（居中位于手牌正上方） */}
+      {(replayControl || isMyBidTurn || isFinished) && (
+        <div
+          style={{
+            position: 'absolute',
+            left: 0,
+            right: 0,
+            bottom: isFinished ? (isCompact ? 24 : 46) : handTopFromBottom + (isCompact ? 6 : 16),
+            display: 'flex',
+            justifyContent: 'center',
+            alignItems: 'center',
+            gap: isCompact ? 8 : 12,
+            zIndex: 28,
+            pointerEvents: 'none',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: isCompact ? 8 : 12, pointerEvents: 'auto', flexWrap: 'wrap', justifyContent: 'center' }}>
+            {replayControl ? (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  padding: isCompact ? '5px 10px' : '7px 14px',
+                  borderRadius: 999,
+                  background: 'var(--glass-bg-strong)',
+                  border: '1px solid var(--accent-border)',
+                  backdropFilter: 'blur(16px)',
+                  boxShadow: '0 12px 32px rgba(0,0,0,0.4)',
+                  flexWrap: 'wrap',
+                  justifyContent: 'center',
+                  maxWidth: '95vw',
+                }}
+              >
+                <span style={{ fontSize: 11, color: 'var(--accent)', fontWeight: 600, whiteSpace: 'nowrap' }}>
+                  回放 · {replayControl.presetName}
+                </span>
+                <button className="btn-glass" style={{ padding: '4px 7px' }} disabled={replayControl.step <= 0} onClick={() => replayControl.onSeek(0)}>
+                  <SkipBack size={13} />
+                </button>
+                <button className="btn-glass" style={{ padding: '4px 7px' }} disabled={replayControl.step <= 0} onClick={() => replayControl.onSeek(replayControl.step - 1)}>
+                  <ChevronLeft size={14} />
+                </button>
+                <button className="btn-primary" style={{ padding: '5px 12px', fontSize: 12 }} onClick={replayControl.onTogglePlay}>
+                  {replayControl.isPlaying ? <Pause size={13} /> : <Play size={13} fill="currentColor" />}
+                  <span>{replayControl.isPlaying ? '暂停' : '播放'}</span>
+                </button>
+                <button className="btn-glass" style={{ padding: '4px 7px' }} disabled={replayControl.step >= replayControl.totalSteps} onClick={() => replayControl.onSeek(replayControl.step + 1)}>
+                  <ChevronRight size={14} />
+                </button>
+                <button className="btn-glass" style={{ padding: '4px 7px' }} disabled={replayControl.step >= replayControl.totalSteps} onClick={() => replayControl.onSeek(replayControl.totalSteps)}>
+                  <SkipForward size={13} />
+                </button>
+                <div style={{ position: 'relative', display: 'flex', alignItems: 'center', width: isCompact ? 110 : 150 }}>
+                  <input
+                    type="range"
+                    min={0}
+                    max={replayControl.totalSteps}
+                    value={replayControl.step}
+                    onChange={(e) => replayControl.onSeek(Number(e.target.value))}
+                    style={{ width: '100%', accentColor: '#d8b774', cursor: 'pointer' }}
                   />
-                ))}
+                  {replayControl.ruleChangeSteps.map((rs) => (
+                    <button
+                      key={rs}
+                      title={`第 ${rs} 步发生规则热切换`}
+                      onClick={() => replayControl.onSeek(rs)}
+                      style={{
+                        position: 'absolute',
+                        left: `${replayControl.totalSteps > 0 ? (rs / replayControl.totalSteps) * 100 : 0}%`,
+                        top: -4,
+                        width: 6,
+                        height: 6,
+                        transform: 'translateX(-50%)',
+                        borderRadius: '50%',
+                        border: 'none',
+                        padding: 0,
+                        background: '#f6c37d',
+                        cursor: 'pointer',
+                      }}
+                    />
+                  ))}
+                </div>
+                <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--text-muted)', minWidth: 42, textAlign: 'center' }}>
+                  {replayControl.step}/{replayControl.totalSteps}
+                </span>
+                <button className="btn-glass" style={{ padding: '4px 8px', fontSize: 11, fontFamily: 'var(--font-mono)' }} onClick={replayControl.onCycleSpeed}>
+                  {replayControl.speed}×
+                </button>
+                <button className="btn-danger" style={{ padding: '4px 10px', fontSize: 11.5 }} onClick={replayControl.onExit}>
+                  退出回放
+                </button>
               </div>
-              <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--text-muted)', minWidth: 46, textAlign: 'center' }}>
-                {replayControl.step}/{replayControl.totalSteps}
-              </span>
-              <button className="btn-glass" style={{ padding: '4px 8px', fontSize: 11, fontFamily: 'var(--font-mono)' }} onClick={replayControl.onCycleSpeed} title="切换回放倍速">
-                {replayControl.speed}×
-              </button>
-              <button className="btn-danger" style={{ padding: '4px 10px', fontSize: 11.5 }} onClick={replayControl.onExit}>
-                退出回放
-              </button>
-            </div>
-          ) : (
-            <>
-              {isMyBidTurn && (
-            <>
-              <button
-                className="btn-glass"
-                style={isCompact ? { padding: '5px 14px', fontSize: 12.5 } : undefined}
-                onClick={() => onBid(false)}
-              >
-                {state.biddingStep === 'call' ? '不叫' : '不抢'}
-              </button>
-              <button
-                className="btn-primary"
-                style={isCompact ? { padding: '5px 16px', fontSize: 12.5 } : undefined}
-                onClick={() => onBid(true)}
-              >
-                {state.biddingStep === 'call' ? '叫地主' : '抢地主'}
-              </button>
-            </>
+            ) : isFinished ? (
+              /* 仿 JJ 结算底部大按钮：一键「再来一局」 */
+              <>
+                <button
+                  className="btn-glass"
+                  style={{ padding: isCompact ? '7px 14px' : '10px 18px', fontSize: isCompact ? 12 : 13.5 }}
+                  onClick={onOpenSetup}
+                >
+                  调整配置
+                </button>
+                <button
+                  className="btn-primary"
+                  disabled={isGuest}
+                  style={{
+                    padding: isCompact ? '9px 30px' : '12px 42px',
+                    fontSize: isCompact ? 15 : 18,
+                    fontWeight: 800,
+                    letterSpacing: '0.06em',
+                    background: 'linear-gradient(135deg, #52d1a0 0%, #2b9b73 100%)',
+                    borderColor: 'rgba(142, 240, 199, 0.72)',
+                    color: '#072219',
+                    boxShadow: '0 10px 28px rgba(43, 155, 115, 0.42), inset 0 1px 0 rgba(255,255,255,0.45)',
+                  }}
+                  onClick={onRedeal}
+                  title={isGuest ? '等待房主开启下一局' : '立即开始下一局'}
+                >
+                  <RotateCcw size={isCompact ? 15 : 18} />
+                  <span>{isGuest ? '等房主开局' : '再来一局'}</span>
+                </button>
+                <button
+                  className="btn-glass"
+                  style={{ padding: isCompact ? '7px 14px' : '10px 18px', fontSize: isCompact ? 12 : 13.5 }}
+                  onClick={onOpenReplayList}
+                >
+                  <History size={13} /> 回放
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  className="btn-glass"
+                  style={{
+                    padding: isCompact ? '6px 20px' : '9px 28px',
+                    fontSize: isCompact ? 13 : 15,
+                    fontWeight: 700,
+                    background: 'rgba(201, 74, 74, 0.82)',
+                    borderColor: 'rgba(255, 156, 156, 0.65)',
+                    color: '#fff',
+                  }}
+                  onClick={() => onBid(false)}
+                >
+                  {state.biddingStep === 'call' ? '不叫' : '不抢'}
+                </button>
+                <button
+                  className="btn-primary"
+                  style={{
+                    padding: isCompact ? '6px 22px' : '9px 30px',
+                    fontSize: isCompact ? 13 : 15,
+                    fontWeight: 700,
+                  }}
+                  onClick={() => onBid(true)}
+                >
+                  {state.biddingStep === 'call' ? '叫地主' : '抢地主'}
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 右侧出牌控制条（单行靠右，绝不遮挡中央自己打出的牌！） */}
+      {!replayControl && !isFinished && state.phase === 'playing' && (isMyPlayTurn || selectedIds.size > 0) && (
+        <div
+          style={{
+            position: 'absolute',
+            right: isCompact ? 'max(10px, env(safe-area-inset-right))' : 30,
+            bottom: handTopFromBottom + (isCompact ? 4 : 10),
+            display: 'flex',
+            alignItems: 'center',
+            gap: isCompact ? 5 : 8,
+            zIndex: 28,
+            flexWrap: 'nowrap',
+          }}
+        >
+          {/* 仅在选中且非法或有效时，紧凑内联在按钮左侧 */}
+          {preview && (
+            <span
+              style={{
+                fontSize: isCompact ? 10 : 11.5,
+                padding: isCompact ? '2px 7px' : '4px 10px',
+                borderRadius: 999,
+                whiteSpace: 'nowrap',
+                maxWidth: isCompact ? 130 : 210,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                background: preview.valid ? 'rgba(91,194,151,0.18)' : 'rgba(201,74,74,0.2)',
+                border: `1px solid ${preview.valid ? 'rgba(91,194,151,0.45)' : 'rgba(201,74,74,0.45)'}`,
+                color: preview.valid ? '#9be8c6' : '#f7baba',
+              }}
+              title={preview.label}
+            >
+              {preview.label}
+            </span>
+          )}
+
+          {selectedIds.size > 0 && (
+            <button
+              className="btn-glass"
+              style={{
+                padding: isCompact ? '5px 9px' : '7px 14px',
+                fontSize: isCompact ? 11.5 : 13,
+                borderColor: 'var(--accent-border)',
+                color: 'var(--accent)',
+              }}
+              onClick={() => {
+                playSelectTick();
+                setSelectedIds(new Set());
+              }}
+              title="取消已选中的牌"
+            >
+              <RotateCw size={isCompact ? 11 : 13} style={{ transform: 'scaleX(-1)' }} />
+              <span>取消</span>
+            </button>
           )}
 
           {isMyPlayTurn && (
             <>
               <button
                 className="btn-glass"
-                style={isCompact ? { padding: '5px 12px', fontSize: 12.5 } : undefined}
+                style={{ padding: isCompact ? '5px 11px' : '8px 16px', fontSize: isCompact ? 12 : 13.5, fontWeight: 600 }}
                 disabled={!canPass}
                 onClick={() => {
                   setSelectedIds(new Set());
@@ -947,14 +1273,14 @@ export const GameTable: React.FC<GameTableProps> = ({
               </button>
               <button
                 className="btn-glass"
-                style={isCompact ? { padding: '5px 12px', fontSize: 12.5 } : undefined}
+                style={{ padding: isCompact ? '5px 10px' : '8px 15px', fontSize: isCompact ? 12 : 13.5, fontWeight: 600 }}
                 onClick={handleHint}
               >
-                <Lightbulb size={isCompact ? 13 : 14} /> 提示
+                <Lightbulb size={isCompact ? 12 : 14} /> 提示
               </button>
               <button
                 className="btn-primary"
-                style={isCompact ? { padding: '5px 15px', fontSize: 12.5 } : undefined}
+                style={{ padding: isCompact ? '5px 14px' : '8px 22px', fontSize: isCompact ? 12.5 : 14, fontWeight: 700 }}
                 disabled={!preview?.valid}
                 onClick={() => {
                   if (preview?.valid) {
@@ -963,127 +1289,277 @@ export const GameTable: React.FC<GameTableProps> = ({
                   }
                 }}
               >
-                出牌{selectedCards.length > 0 ? ` (${selectedCards.length})` : ''}
+                出牌{selectedCards.length > 0 ? `(${selectedCards.length})` : ''}
               </button>
             </>
           )}
-
-          {state.phase === 'playing' && !isMyPlayTurn && (
-            <div style={{ fontSize: 12, color: 'var(--text-muted)', letterSpacing: '0.06em' }}>
-              等待 {state.players[state.currentTurn].name} 思考…
-            </div>
-          )}
-
-          {state.phase === 'bidding' && !isMyBidTurn && (
-            <div style={{ fontSize: 12, color: 'var(--text-muted)', letterSpacing: '0.06em' }}>
-              等待 {state.players[state.biddingTurn].name} {state.biddingStep === 'call' ? '叫地主' : '抢地主'}…
-            </div>
-          )}
-
-              {state.phase === 'finished' && (
-                <div style={{ display: 'flex', gap: 10 }}>
-                  <button className="btn-glass" onClick={onOpenSetup}>
-                    调整配置
-                  </button>
-                  <button className="btn-primary" onClick={onRedeal}>
-                    <RotateCcw size={14} /> 再来一局
-                  </button>
-                </div>
-              )}
-            </>
-          )}
         </div>
+      )}
 
-        {/* 手牌正上方：牌型预览徽标 + 独立放大的「取消选择」按钮（回放时显示引导） */}
-        {replayControl ? (
-          <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-            回放模式已默认开启明牌 · 点右上角「规则面板」可查看本局完整配置并实时热切对比
-          </div>
-        ) : state.phase !== 'setup' && state.phase !== 'dealing' && (
+      {/* 左下角：自己的头像 + 名字 + 累计积分（仿 JJ 布局，完全不占底部高度） */}
+      {state.phase !== 'setup' && (
+        <div
+          style={{
+            position: 'absolute',
+            left: isCompact ? 'max(10px, env(safe-area-inset-left))' : 24,
+            bottom: isFinished ? (isCompact ? 24 : 52) : handTopFromBottom + (isCompact ? 4 : 10),
+            display: 'flex',
+            alignItems: 'center',
+            gap: isCompact ? 7 : 10,
+            zIndex: 22,
+            pointerEvents: 'none',
+          }}
+        >
           <div
             style={{
-              minHeight: isCompact ? 26 : 36,
+              width: isCompact ? 34 : 44,
+              height: isCompact ? 34 : 44,
+              borderRadius: isCompact ? 10 : 12,
+              background: human.isLandlord
+                ? 'linear-gradient(145deg, #ecc977, #a87b2d)'
+                : 'linear-gradient(145deg, rgba(91,194,151,0.38), rgba(24,72,58,0.62))',
+              border: `2px solid ${
+                isMyBidTurn || isMyPlayTurn
+                  ? '#ffd166'
+                  : human.isLandlord
+                  ? 'rgba(255,216,120,0.85)'
+                  : 'rgba(255,255,255,0.22)'
+              }`,
+              color: human.isLandlord ? '#18140d' : '#fff',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              gap: isCompact ? 8 : 12,
-              flexWrap: 'wrap',
+              fontWeight: 700,
+              fontSize: isCompact ? 13 : 16,
+              boxShadow: isMyBidTurn || isMyPlayTurn ? '0 0 18px rgba(255,209,102,0.45)' : '0 6px 16px rgba(0,0,0,0.32)',
+              flexShrink: 0,
             }}
           >
-            {preview && (
+            {human.isLandlord ? <Crown size={isCompact ? 17 : 21} /> : humanShortName.slice(0, 1)}
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <span style={{ fontSize: isCompact ? 11.5 : 13, fontWeight: 700, textShadow: '0 1px 4px rgba(0,0,0,0.6)' }}>
+                {humanShortName}
+              </span>
+              {isFinished && renderScoreDelta(humanDelta, 'sm')}
+            </div>
+            <span
+              style={{
+                fontSize: isCompact ? 11 : 12.5,
+                fontFamily: 'var(--font-mono)',
+                fontWeight: 700,
+                color: humanTotalScore < 0 ? '#e59f9f' : '#ffd166',
+                textShadow: '0 1px 4px rgba(0,0,0,0.6)',
+              }}
+            >
+              {humanTotalScore}
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* 右下角边缘：自己的剩余牌数（替换掉原本占据一整行的底部状态条） */}
+      {!isFinished && state.phase !== 'setup' && state.phase !== 'dealing' && (
+        <div
+          style={{
+            position: 'absolute',
+            right: isCompact ? 'max(8px, env(safe-area-inset-right))' : 18,
+            bottom: isCompact ? 10 : 18,
+            zIndex: 24,
+            pointerEvents: 'none',
+            padding: isCompact ? '3px 7px' : '4px 10px',
+            borderRadius: 999,
+            background: 'rgba(10, 18, 18, 0.72)',
+            border: '1px solid var(--accent-border)',
+            fontSize: isCompact ? 10.5 : 12,
+            fontFamily: 'var(--font-mono)',
+            fontWeight: 700,
+            color: 'var(--accent)',
+            backdropFilter: 'blur(8px)',
+            boxShadow: '0 4px 12px rgba(0,0,0,0.32)',
+          }}
+        >
+          {human.hand.length}张
+        </div>
+      )}
+
+      {/* 底部扇形手牌（直接贴底，无多余底栏与排序按钮） */}
+      {state.phase !== 'setup' && state.phase !== 'dealing' && !isFinished && (
+        <div
+          style={{
+            position: 'absolute',
+            left: 0,
+            right: 0,
+            bottom: fanBottomOffset,
+            padding: isCompact
+              ? '0 max(42px, env(safe-area-inset-right)) 0 max(10px, env(safe-area-inset-left))'
+              : '0 58px 0 24px',
+            zIndex: 20,
+            WebkitTapHighlightColor: 'transparent',
+          }}
+          onDoubleClick={() => setSelectedIds(new Set())}
+        >
+          <CardFan
+            cards={sortedHumanHand}
+            selectedIds={selectedIds}
+            onChangeSelection={setSelectedIds}
+            disabled={Boolean(replayControl)}
+          />
+        </div>
+      )}
+
+      {/* 结算态：自己在左下角展示剩余手牌（若有） */}
+      {isFinished && human.hand.length > 0 && (
+        <div
+          style={{
+            position: 'absolute',
+            left: isCompact ? 'max(10px, env(safe-area-inset-left))' : 24,
+            bottom: isCompact ? 70 : 114,
+            zIndex: 20,
+            pointerEvents: 'none',
+          }}
+        >
+          {renderMiniHandRows(human.hand, 'left', isCompact ? 10 : 14)}
+        </div>
+      )}
+
+      {/* 多局累计积分战绩弹窗 */}
+      <AnimatePresence>
+        {scoreBoardOpen && (
+          <div
+            style={{
+              position: 'fixed',
+              inset: 0,
+              zIndex: 60,
+              display: 'flex',
+              alignItems: 'flex-start',
+              justifyContent: 'center',
+              paddingTop: isCompact ? 56 : 86,
+              background: 'rgba(0,0,0,0.32)',
+            }}
+            onClick={() => setScoreBoardOpen(false)}
+          >
+            <motion.div
+              initial={{ opacity: 0, y: -12, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -10, scale: 0.96 }}
+              transition={{ duration: 0.16 }}
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                width: 'min(440px, 92vw)',
+                maxHeight: '76vh',
+                display: 'flex',
+                flexDirection: 'column',
+                borderRadius: 16,
+                background: 'rgba(11, 19, 19, 0.94)',
+                border: '1px solid var(--accent-border)',
+                backdropFilter: 'blur(18px)',
+                boxShadow: '0 22px 54px rgba(0,0,0,0.52)',
+                overflow: 'hidden',
+              }}
+            >
               <div
                 style={{
-                  fontSize: isCompact ? 11 : 12,
-                  padding: isCompact ? '3px 9px' : '5px 12px',
-                  borderRadius: 999,
-                  background: preview.valid ? 'rgba(91,194,151,0.16)' : 'rgba(201,74,74,0.16)',
-                  border: `1px solid ${preview.valid ? 'rgba(91,194,151,0.38)' : 'rgba(201,74,74,0.35)'}`,
-                  color: preview.valid ? '#9be8c6' : '#f7baba',
+                  padding: '10px 14px',
+                  borderBottom: '1px solid rgba(255,255,255,0.08)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
                 }}
               >
-                {preview.label}
+                <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--accent)', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <Trophy size={14} color="#ffd166" /> 多局积分战绩（共 {scoreHistory.length} 局）
+                </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  {!isGuest && (scoreHistory.length > 0 || sessionScores.some((s) => s !== 0)) && (
+                    <button
+                      className="btn-danger"
+                      style={{ padding: '3px 8px', fontSize: 11 }}
+                      onClick={onResetScores}
+                    >
+                      <Trash2 size={11} /> 清零
+                    </button>
+                  )}
+                  <button className="btn-glass" style={{ padding: '3px 6px' }} onClick={() => setScoreBoardOpen(false)}>
+                    <X size={13} />
+                  </button>
+                </div>
               </div>
-            )}
-            <button
-              className="btn-glass"
-              disabled={selectedIds.size === 0}
-              onClick={() => {
-                playSelectTick();
-                setSelectedIds(new Set());
-              }}
-              style={{
-                padding: isCompact ? '4px 14px' : '7px 22px',
-                fontSize: isCompact ? 11.5 : 13.5,
-                fontWeight: 600,
-                borderColor: selectedIds.size > 0 ? 'var(--accent-border)' : undefined,
-                background: selectedIds.size > 0 ? 'var(--accent-soft)' : undefined,
-                color: selectedIds.size > 0 ? 'var(--accent)' : undefined,
-              }}
-            >
-              <RotateCw size={isCompact ? 12 : 14} style={{ transform: 'scaleX(-1)' }} /> 取消选择{selectedIds.size > 0 ? ` (${selectedIds.size})` : ''}
-            </button>
+
+              <div style={{ padding: '10px 14px', display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
+                {state.players.map((p, idx) => {
+                  const sc = sessionScores[idx] ?? 0;
+                  return (
+                    <div
+                      key={p.id}
+                      style={{
+                        padding: '7px 8px',
+                        borderRadius: 10,
+                        background: 'rgba(255,255,255,0.04)',
+                        border: '1px solid rgba(255,255,255,0.07)',
+                        textAlign: 'center',
+                      }}
+                    >
+                      <div style={{ fontSize: 11, color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {p.name.replace(/^.*?·\s*/, '')}
+                      </div>
+                      <div style={{ fontFamily: 'var(--font-mono)', fontSize: 16, fontWeight: 800, color: sc < 0 ? '#e59f9f' : '#ffd166', marginTop: 2 }}>
+                        {formatSignedScore(sc)}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div style={{ padding: '8px 14px 12px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 5 }}>
+                {scoreHistory.length === 0 ? (
+                  <div style={{ fontSize: 12, color: 'var(--text-dim)', textAlign: 'center', padding: '18px 0' }}>
+                    打完一局后这里会自动记录得分变动
+                  </div>
+                ) : (
+                  scoreHistory.slice(0, 30).map((r, i) => (
+                    <div
+                      key={r.id}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        padding: '5px 8px',
+                        borderRadius: 8,
+                        background: 'rgba(255,255,255,0.03)',
+                        fontSize: 11,
+                        fontFamily: 'var(--font-mono)',
+                      }}
+                    >
+                      <span style={{ color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                        #{scoreHistory.length - i} {r.landlordWon ? '地主胜' : '农民胜'}
+                        {r.springType === 'spring' ? '·春' : r.springType === 'anti-spring' ? '·反' : ''} · {r.baseScore * r.multiplier}
+                      </span>
+                      <span style={{ display: 'flex', gap: 6, whiteSpace: 'nowrap' }}>
+                        {r.deltas.map((d, idx) => (
+                          <span key={idx} style={{ color: d >= 0 ? '#ffd166' : 'rgba(220,224,232,0.68)', fontWeight: 700 }}>
+                            {r.names[idx]?.slice(0, 1) || idx}:{formatSignedScore(d)}
+                          </span>
+                        ))}
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+            </motion.div>
           </div>
         )}
+      </AnimatePresence>
 
-        {/* 扇形手牌 */}
-        {state.phase !== 'setup' && state.phase !== 'dealing' && (
-          <div style={{ width: '100%', padding: isCompact ? '0 max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left))' : '0 16px' }} onDoubleClick={() => setSelectedIds(new Set())}>
-            <CardFan
-              cards={sortedHumanHand}
-              selectedIds={selectedIds}
-              onChangeSelection={setSelectedIds}
-              disabled={state.phase === 'finished' || Boolean(replayControl)}
-            />
-          </div>
-        )}
-
-        {/* 底部本人信息与理牌小条 */}
-        {state.phase !== 'setup' && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, fontSize: 11, color: 'var(--text-muted)' }}>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-              {human.isLandlord && <Crown size={13} color="var(--accent)" />}
-              <strong style={{ color: 'var(--text-main)' }}>{human.name}</strong>
-              {human.isLandlord && <span style={{ color: 'var(--accent)' }}>地主</span>}
-              <span>· 剩 {human.hand.length} 张</span>
-            </span>
-            <button
-              className="btn-glass"
-              style={{ padding: '3px 9px', fontSize: 11 }}
-              onClick={onToggleSort}
-            >
-              <ArrowUpDown size={11} /> {sortMode === 'rank' ? '按点数' : '按花色'}
-            </button>
-          </div>
-        )}
-      </div>
-
-      {/* 主界面牌桌中央横版记牌器（外层纯 flex 居中，杜绝 Framer Motion transform 偏移） */}
+      {/* 主界面牌桌中央横版记牌器（外层纯 flex 居中） */}
       <AnimatePresence>
         {trackerOpen && state.phase !== 'setup' && (
           <div
             style={{
               position: 'fixed',
-              top: isCompact ? 96 : 178,
+              top: isCompact ? 92 : 168,
               left: 0,
               right: 0,
               display: 'flex',
@@ -1094,15 +1570,15 @@ export const GameTable: React.FC<GameTableProps> = ({
             }}
           >
             <motion.div
-              initial={{ opacity: 0, y: -12, scale: 0.97 }}
+              initial={{ opacity: 0, y: -10, scale: 0.97 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -10, scale: 0.97 }}
-              transition={{ type: 'spring', stiffness: 380, damping: 30 }}
+              exit={{ opacity: 0, y: -8, scale: 0.97 }}
+              transition={{ type: 'spring', stiffness: 460, damping: 32 }}
               style={{
                 width: 'min(480px, 100%)',
                 pointerEvents: 'auto',
                 borderRadius: 15,
-                background: 'rgba(10, 17, 17, 0.88)',
+                background: 'rgba(10, 17, 17, 0.9)',
                 border: '1px solid var(--accent-border)',
                 backdropFilter: 'blur(18px)',
                 boxShadow: '0 18px 46px rgba(0,0,0,0.46)',
@@ -1122,7 +1598,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5, fontWeight: 600, color: 'var(--accent)' }}>
-                  <LayoutGrid size={12} /> 实时记牌器（悬停圆点可看具体花色）
+                  <LayoutGrid size={12} /> 实时记牌器（点按点数格可看花色）
                 </div>
                 <button
                   className="btn-glass"
@@ -1138,66 +1614,6 @@ export const GameTable: React.FC<GameTableProps> = ({
               </div>
             </motion.div>
           </div>
-        )}
-      </AnimatePresence>
-
-      {/* 结算浮层（回放模式不遮挡牌桌） */}
-      <AnimatePresence>
-        {!replayControl && state.phase === 'finished' && state.winnerId !== null && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            style={{
-              position: 'absolute',
-              top: '22%',
-              left: '50%',
-              transform: 'translateX(-50%)',
-              zIndex: 35,
-              padding: '20px 28px',
-              borderRadius: 20,
-              background: 'var(--glass-bg-strong)',
-              border: '1px solid var(--accent-border)',
-              backdropFilter: 'blur(18px)',
-              boxShadow: '0 24px 60px rgba(0,0,0,0.48)',
-              textAlign: 'center',
-              minWidth: 320,
-            }}
-          >
-            <div style={{ fontSize: 11, color: 'var(--accent)', letterSpacing: '0.16em' }}>本局结束</div>
-            <div style={{ fontSize: 22, fontWeight: 700, marginTop: 4 }}>
-              {state.players[state.winnerId].isLandlord ? '地主阵营胜' : '农民阵营胜'}
-            </div>
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(3, 1fr)',
-                gap: 10,
-                marginTop: 14,
-                paddingTop: 12,
-                borderTop: '1px solid rgba(255,255,255,0.08)',
-                fontSize: 11,
-              }}
-            >
-              <div>
-                <div style={{ color: 'var(--text-dim)' }}>总轮次</div>
-                <div style={{ fontFamily: 'var(--font-mono)', fontSize: 16, fontWeight: 700, color: 'var(--accent)' }}>{state.round}</div>
-              </div>
-              <div>
-                <div style={{ color: 'var(--text-dim)' }}>首炸轮次</div>
-                <div style={{ fontFamily: 'var(--font-mono)', fontSize: 16, fontWeight: 700 }}>{state.firstBombRound ?? '无'}</div>
-              </div>
-              <div>
-                <div style={{ color: 'var(--text-dim)' }}>总出牌手数</div>
-                <div style={{ fontFamily: 'var(--font-mono)', fontSize: 16, fontWeight: 700 }}>{state.playCount}</div>
-              </div>
-            </div>
-            {state.ruleChanges.length > 0 && (
-              <div style={{ marginTop: 10, fontSize: 10, color: 'var(--text-muted)' }}>
-                本局共进行 {state.ruleChanges.length} 次规则热切换
-              </div>
-            )}
-          </motion.div>
         )}
       </AnimatePresence>
     </div>

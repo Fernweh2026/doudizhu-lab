@@ -162,7 +162,7 @@ export const PlayingCard: React.FC<PlayingCardProps> = ({
                 : selected
                 ? 'inset 0 0 0 1.5px rgba(232, 122, 122, 0.72)'
                 : 'inset 0 0 0 1.5px rgba(235, 200, 122, 0.82)',
-            transition: 'background 0.08s ease, box-shadow 0.08s ease',
+            transition: 'background 0.04s ease, box-shadow 0.04s ease',
           }}
         />
       )}

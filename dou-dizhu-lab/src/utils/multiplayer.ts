@@ -20,7 +20,9 @@ export type NetMessage =
       seats: SeatInfo[];
       presetId: string | null;
       presetName: string;
+      sessionScores?: number[];
     }
+  | { type: 'SCORE_RESET' }
   | { type: 'ACTION'; action: MatchAction }
   | { type: 'INTENT_BID'; seat: number; accept: boolean }
   | { type: 'INTENT_PLAY'; seat: number; cardIds: string[] }

@@ -19,6 +19,38 @@ let nextLogId = 1;
 let nextBannerId = 1;
 let nextRuleChangeId = 1;
 
+export const DEFAULT_BASE_SCORE = 10;
+
+/** 判定春天/反春并计算三人零和分值变动 */
+function computeSettlement(
+  players: PlayerState[],
+  logs: LogEntry[],
+  winnerId: number,
+  baseScore: number,
+  currentMultiplier: number
+): { springType: 'spring' | 'anti-spring' | null; finalMultiplier: number; deltas: number[] } {
+  const landlord = players.find((p) => p.isLandlord);
+  if (!landlord) {
+    return { springType: null, finalMultiplier: currentMultiplier, deltas: players.map(() => 0) };
+  }
+  const winnerIsLandlord = players[winnerId].isLandlord;
+  const playLogs = logs.filter((l) => l.kind === 'play');
+  const landlordPlays = playLogs.filter((l) => l.actorName === landlord.name).length;
+  const farmerPlays = playLogs.length - landlordPlays;
+
+  let springType: 'spring' | 'anti-spring' | null = null;
+  if (winnerIsLandlord && farmerPlays === 0) springType = 'spring';
+  else if (!winnerIsLandlord && landlordPlays <= 1) springType = 'anti-spring';
+
+  const finalMultiplier = springType ? Math.min(256, currentMultiplier * 2) : currentMultiplier;
+  const stake = baseScore * finalMultiplier;
+  const deltas = players.map((p) => {
+    if (p.isLandlord) return winnerIsLandlord ? stake * 2 : -stake * 2;
+    return winnerIsLandlord ? -stake : stake;
+  });
+  return { springType, finalMultiplier, deltas };
+}
+
 /** 默认顺时针轮转（阶段 3 可替换为类够级点对点单挑策略） */
 export const clockwiseTurnStrategy: TurnOrderStrategy = {
   getNextPlayer: (state, currentPlayerId) => (currentPlayerId + 1) % state.playerCount,
@@ -65,6 +97,9 @@ function takeSnapshot(state: GameState): TurnSnapshot {
     bidResponses: state.bidResponses,
     bidMultiplier: state.bidMultiplier,
     multiplier: state.multiplier,
+    baseScore: state.baseScore,
+    springType: state.springType,
+    lastScoreDeltas: state.lastScoreDeltas ? state.lastScoreDeltas.slice() : null,
     winnerId: state.winnerId,
     logs: state.logs.slice(),
     recordedActions: state.recordedActions.slice(),
@@ -112,6 +147,9 @@ export function createSetupState(deckConfig: DeckConfig, ruleConfig: RuleConfig)
     bidResponses: 0,
     bidMultiplier: 1,
     multiplier: 1,
+    baseScore: DEFAULT_BASE_SCORE,
+    springType: null,
+    lastScoreDeltas: null,
     winnerId: null,
     logs: [],
     recordedActions: [],
@@ -185,6 +223,9 @@ export function dealNewGame(
     bidResponses: 0,
     bidMultiplier: 1,
     multiplier: 1,
+    baseScore: DEFAULT_BASE_SCORE,
+    springType: null,
+    lastScoreDeltas: null,
     winnerId: null,
     logs: [startLog],
     recordedActions: [],
@@ -374,7 +415,7 @@ export function applyPlayAction(
   const nextRound = isNewLead && state.playCount > 0 ? state.round + 1 : state.round;
   const firstBombRound =
     check.pattern.isBomb && state.firstBombRound === null ? nextRound : state.firstBombRound;
-  const nextMultiplier = check.pattern.isBomb ? Math.min(64, state.multiplier * 2) : state.multiplier;
+  const nextMultiplier = check.pattern.isBomb ? Math.min(128, state.multiplier * 2) : state.multiplier;
 
   const logs = state.logs.slice();
   logs.push(
@@ -431,13 +472,25 @@ export function applyPlayAction(
   const winnerId = classicTeamStrategy.checkWinner(interim);
   if (winnerId !== null) {
     const winner = players[winnerId];
-    const winText = winner.isLandlord ? `地主 ${winner.name} 获胜！` : `农民阵营获胜（${winner.name} 先出完）！`;
+    const settlement = computeSettlement(players, logs, winnerId, interim.baseScore, interim.multiplier);
+    const springTag =
+      settlement.springType === 'spring'
+        ? '（春天 ×2）'
+        : settlement.springType === 'anti-spring'
+        ? '（反春 ×2）'
+        : '';
+    const winText = winner.isLandlord
+      ? `地主胜${springTag}`
+      : `农民胜${springTag}`;
     return {
       state: {
         ...interim,
         phase: 'finished',
         winnerId,
-        logs: [...logs, createLog({ round: nextRound, kind: 'win', actorName: winner.name, text: winText })],
+        multiplier: settlement.finalMultiplier,
+        springType: settlement.springType,
+        lastScoreDeltas: settlement.deltas,
+        logs: [...logs, createLog({ round: nextRound, kind: 'win', actorName: winner.name, text: `${winText} · 场分 ${interim.baseScore * settlement.finalMultiplier}` })],
         lastBanner: { id: nextBannerId++, text: winText, tone: winner.isLandlord ? 'gold' : 'emerald' },
       },
     };
@@ -565,6 +618,10 @@ export function buildMatchRecord(state: GameState): MatchRecord {
       deckTotal: state.allCards.length,
       ruleChangeCount: state.ruleChanges.length,
       patternCounts,
+      baseScore: state.baseScore,
+      multiplier: state.multiplier,
+      isSpring: state.springType,
+      scoreDeltas: state.lastScoreDeltas ? state.lastScoreDeltas.slice() : undefined,
     },
   };
 }

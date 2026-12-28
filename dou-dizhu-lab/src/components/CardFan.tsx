@@ -4,6 +4,27 @@ import { Card } from '../engine/types';
 import { playSelectTick } from '../utils/sound';
 import { PlayingCard } from './PlayingCard';
 
+export function computeCardFanMetrics(viewportW: number, viewportH: number, cardCount: number) {
+  const isShort = viewportH <= 540;
+  // 去掉底部多余信息条后，手牌可以更大更舒展地贴近底边
+  const cardW = isShort
+    ? Math.min(72, Math.max(48, Math.floor((viewportH - 186) / 1.42)))
+    : viewportW < 780
+    ? 62
+    : 88;
+  const cardH = Math.round(cardW * 1.42);
+  const maxWidth = Math.min(viewportW - (isShort ? 36 : 92), 1120);
+  const step =
+    cardCount > 1
+      ? Math.min(isShort ? 38 : 46, Math.max(isShort ? 20 : 22, (maxWidth - cardW) / (cardCount - 1)))
+      : 0;
+  const totalWidth = cardCount > 0 ? cardW + (cardCount - 1) * step : 0;
+  const topPad = isShort ? 12 : 18;
+  const selectLift = isShort ? 14 : 20;
+  const containerH = cardH + topPad + (isShort ? 4 : 8);
+  return { isShort, cardW, cardH, step, totalWidth, topPad, selectLift, containerH };
+}
+
 interface CardFanProps {
   cards: Card[];
   selectedIds: Set<string>;
@@ -19,14 +40,13 @@ interface DragRangeState {
   cancelledByLeave: boolean;
 }
 
-const CANCEL_VERTICAL_MARGIN = 68;
+const CANCEL_VERTICAL_MARGIN = 64;
 
 /**
- * 底部手牌扇形排列组件（欢乐斗地主经典丝滑区间选牌）：
- * - 容器级 pointer capture + X 坐标连续映射，划再快也不漏牌、支持任意往回缩回
- * - 拖动过程中仅暖金半透明蒙层预览 + 纤细顶部张数角标，不跳变不弹起断触
- * - 松手一次性翻转区间内每张牌的选中态（未选→选中，已选→取消）
- * - 拖离牌区过远 / 按右键 / 按 Esc 自动取消本次拖动
+ * 底部手牌扇形排列组件（轻快区间选牌 + 零蓝框触控优化）：
+ * - 容器级 pointer capture + X 坐标连续映射，划再快也不漏牌、支持往回缩回
+ * - 移除多余 layout 测量与沉重弹簧阻尼，提起/落下轻快跟手
+ * - 显式禁用 Android WebView 点击高亮蓝框与长按菜单
  */
 export const CardFan: React.FC<CardFanProps> = ({
   cards,
@@ -62,19 +82,9 @@ export const CardFan: React.FC<CardFanProps> = ({
   }, []);
 
   const n = cards.length;
-  const isShort = viewportH <= 540;
-  const cardW = isShort
-    ? Math.min(68, Math.max(48, Math.floor((viewportH - 175) / 1.42)))
-    : viewportW < 780
-    ? 60
-    : 84;
-  const cardH = Math.round(cardW * 1.42);
-  const maxWidth = Math.min(viewportW - (isShort ? 36 : 80), 1080);
-  const step = n > 1 ? Math.min(isShort ? 36 : 44, Math.max(isShort ? 20 : 22, (maxWidth - cardW) / (n - 1))) : 0;
-  const totalWidth = n > 0 ? cardW + (n - 1) * step : 0;
+  const { isShort, cardW, cardH, step, totalWidth, topPad, selectLift, containerH } =
+    computeCardFanMetrics(viewportW, viewportH, n);
   const mid = (n - 1) / 2;
-  const topPad = isShort ? 16 : 24;
-  const selectLift = isShort ? 13 : 20;
 
   const getIndexFromClientX = (clientX: number): number => {
     const el = containerRef.current;
@@ -83,7 +93,6 @@ export const CardFan: React.FC<CardFanProps> = ({
     const x = clientX - rect.left;
     if (x <= 0) return 0;
     if (n === 1) return 0;
-    // 前 n-1 张各占 step 宽度，最后一张占完整 cardW
     if (x >= (n - 1) * step) return n - 1;
     return Math.min(n - 1, Math.max(0, Math.floor(x / step)));
   };
@@ -109,7 +118,6 @@ export const CardFan: React.FC<CardFanProps> = ({
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (disabled || n === 0) return;
-    // 拖动途中点右键取消本次拖动
     if (e.button === 2) {
       if (dragRef.current) {
         e.preventDefault();
@@ -193,7 +201,6 @@ export const CardFan: React.FC<CardFanProps> = ({
     onChangeSelection(next);
   };
 
-  // 计算拖动预览区间统计（用于顶部纤细角标）
   const previewLo = dragState ? Math.min(dragState.startIdx, dragState.endIdx) : -1;
   const previewHi = dragState ? Math.max(dragState.startIdx, dragState.endIdx) : -1;
   const previewSpan = dragState ? previewHi - previewLo + 1 : 0;
@@ -208,18 +215,24 @@ export const CardFan: React.FC<CardFanProps> = ({
   }
 
   const badgeCenterX = dragState
-    ? (previewLo + previewHi) / 2 * step + (previewHi === n - 1 ? cardW / 2 : step / 2)
+    ? ((previewLo + previewHi) / 2) * step + (previewHi === n - 1 ? cardW / 2 : step / 2)
     : 0;
 
   return (
     <div
       ref={containerRef}
+      tabIndex={-1}
+      className="card-fan-root"
       style={{
         position: 'relative',
         width: totalWidth,
-        height: cardH + (isShort ? 20 : 34),
+        height: containerH,
         margin: '0 auto',
         userSelect: 'none',
+        WebkitUserSelect: 'none',
+        WebkitTapHighlightColor: 'transparent',
+        WebkitTouchCallout: 'none',
+        outline: 'none',
         touchAction: 'none',
         cursor: disabled ? 'default' : dragState ? 'grabbing' : 'pointer',
       }}
@@ -240,7 +253,7 @@ export const CardFan: React.FC<CardFanProps> = ({
         <div
           style={{
             position: 'absolute',
-            top: -12,
+            top: -14,
             left: Math.min(Math.max(badgeCenterX, 46), Math.max(46, totalWidth - 46)),
             transform: 'translateX(-50%)',
             zIndex: 90,
@@ -284,30 +297,41 @@ export const CardFan: React.FC<CardFanProps> = ({
           : 'none';
 
         const offset = i - mid;
-        const arcAngle = n > 1 ? offset * (isShort ? 0.3 : n > 20 ? 0.52 : 0.72) : 0;
-        const arcLift = Math.pow(Math.abs(offset) / Math.max(1, mid), 2) * (isShort ? 4 : n > 16 ? 12 : 8);
+        // 仿 JJ 斗地主：极轻微舒展弧度（几乎平齐，滑动选牌更准更轻快）
+        const arcAngle = n > 1 ? offset * (isShort ? 0.14 : n > 20 ? 0.25 : 0.32) : 0;
+        const arcLift = Math.pow(Math.abs(offset) / Math.max(1, mid), 2) * (isShort ? 2 : n > 16 ? 5 : 3);
 
         return (
           <motion.div
             key={card.id}
-            layout="position"
-            initial={{ opacity: 0, y: -120, scale: 0.72, rotate: -14 }}
+            initial={{ opacity: 0, x: i * step, y: -36, scale: 0.9 }}
             animate={{
               opacity: 1,
-              y: isSelected ? -selectLift + arcLift * 0.35 : arcLift,
+              x: i * step,
+              y: isSelected ? -selectLift + arcLift * 0.25 : arcLift,
               scale: 1,
               rotate: arcAngle,
             }}
-            exit={{ opacity: 0, y: -110, scale: 0.8 }}
-            whileHover={disabled || dragState ? undefined : { y: isSelected ? -(selectLift + 5) : -10 + arcLift * 0.5 }}
-            transition={{ type: 'spring', stiffness: 440, damping: 34, mass: 0.8 }}
+            exit={{ opacity: 0, y: -60, scale: 0.86, transition: { duration: 0.1 } }}
+            whileHover={
+              disabled || dragState
+                ? undefined
+                : { y: isSelected ? -(selectLift + 5) : -8 + arcLift * 0.4 }
+            }
+            transition={{
+              type: 'spring',
+              stiffness: 820,
+              damping: 42,
+              mass: 0.36,
+            }}
             style={{
               position: 'absolute',
-              left: i * step,
+              left: 0,
               top: topPad,
               zIndex: i,
               pointerEvents: 'none',
               transformOrigin: '50% 100%',
+              willChange: 'transform',
             }}
           >
             <PlayingCard

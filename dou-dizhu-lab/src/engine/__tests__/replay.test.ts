@@ -62,4 +62,28 @@ describe('round visibility & replay reconstruction', () => {
     expect(rebuilt.ruleConfig.minStraightLen).toBe(6);
     expect(rebuilt.players.map((p) => p.hand.length)).toEqual(st.players.map((p) => p.hand.length));
   });
+
+  it('computes zero-sum settlement score deltas when a full game finishes', () => {
+    let st = dealNewGame(CLASSIC_DECK, CLASSIC_RULES, 99, true, true, { id: 'classic', name: '经典原版' });
+    while (st.phase === 'bidding') {
+      st = applyBidAction(st, st.biddingTurn, decideAiBid(st, st.biddingTurn));
+    }
+    let guard = 0;
+    while (st.phase === 'playing' && guard < 300) {
+      guard++;
+      const d = decideAiPlay(st, st.currentTurn);
+      if (d.action === 'play') {
+        st = applyPlayAction(st, st.currentTurn, d.cards, d.reason).state;
+      } else {
+        st = applyPassAction(st, st.currentTurn, d.reason).state;
+      }
+    }
+    expect(st.phase).toBe('finished');
+    expect(st.lastScoreDeltas).toBeTruthy();
+    const sum = st.lastScoreDeltas!.reduce((a, b) => a + b, 0);
+    expect(sum).toBe(0);
+    const rec = buildMatchRecord(st);
+    expect(rec.summary.scoreDeltas).toEqual(st.lastScoreDeltas);
+    expect(rec.summary.baseScore).toBe(10);
+  });
 });
