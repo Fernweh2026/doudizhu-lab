@@ -245,10 +245,19 @@ body,
   height: 100%;
   height: 100dvh;
   overflow: hidden;
+  overscroll-behavior: none;
   font-family: var(--font-sans);
   color: var(--text-main);
   background: var(--table-bg-edge);
   -webkit-font-smoothing: antialiased;
+}
+
+button,
+.lab-chip,
+.btn-glass,
+.btn-primary,
+.btn-danger {
+  touch-action: manipulation;
 }
 
 /* 简约高级绒感桌面背景 + 细腻噪点纹理 */

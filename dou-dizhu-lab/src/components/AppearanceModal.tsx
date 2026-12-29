@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   BookmarkPlus,
@@ -126,6 +126,15 @@ export const AppearanceModal: React.FC<AppearanceModalProps> = ({
   const [savingPreset, setSavingPreset] = useState(false);
   const [presetName, setPresetName] = useState('');
   const [avatarDragging, setAvatarDragging] = useState(false);
+  const [isShort, setIsShort] = useState(() =>
+    typeof window !== 'undefined' ? window.innerHeight <= 520 : false
+  );
+
+  useEffect(() => {
+    const onResize = () => setIsShort(window.innerHeight <= 520);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   const bgInputRef = useRef<HTMLInputElement | null>(null);
   const bgmInputRef = useRef<HTMLInputElement | null>(null);
@@ -199,76 +208,192 @@ export const AppearanceModal: React.FC<AppearanceModalProps> = ({
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        padding: 'max(10px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left))',
-        background: 'rgba(6, 12, 12, 0.56)',
-        backdropFilter: 'blur(8px)',
+        padding: isShort
+          ? 0
+          : 'max(10px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left))',
+        background: isShort ? 'rgba(8, 16, 16, 0.96)' : 'rgba(6, 12, 12, 0.56)',
+        backdropFilter: isShort ? undefined : 'blur(8px)',
       }}
       onClick={onClose}
     >
       <div
         style={{
-          width: 'min(980px, 96vw)',
-          maxHeight: 'min(92vh, 92dvh)',
+          width: isShort ? '100%' : 'min(980px, 96vw)',
+          height: isShort ? '100%' : undefined,
+          maxHeight: isShort ? '100dvh' : 'min(92vh, 92dvh)',
           display: 'flex',
           flexDirection: 'column',
-          borderRadius: 22,
-          background: 'var(--glass-bg-strong)',
-          border: '1px solid rgba(255,255,255,0.13)',
-          boxShadow: '0 32px 84px rgba(0,0,0,0.6), inset 0 1px 0 rgba(255,255,255,0.08)',
+          borderRadius: isShort ? 0 : 22,
+          background: isShort ? 'rgba(11, 18, 20, 0.98)' : 'var(--glass-bg-strong)',
+          border: isShort ? 'none' : '1px solid rgba(255,255,255,0.13)',
+          boxShadow: isShort ? 'none' : '0 32px 84px rgba(0,0,0,0.6), inset 0 1px 0 rgba(255,255,255,0.08)',
           overflow: 'hidden',
         }}
         onClick={(e) => e.stopPropagation()}
       >
-        {/* 头部 */}
+        {/* 头部（手机横屏收紧为单行游戏顶栏，并将保存/恢复默认移至右上，腾出全部纵向视野） */}
         <div
           style={{
-            padding: '16px 24px 12px',
+            padding: isShort
+              ? 'max(6px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 6px max(12px, env(safe-area-inset-left))'
+              : '16px 24px 12px',
             borderBottom: '1px solid rgba(255,255,255,0.08)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            gap: 12,
+            gap: isShort ? 8 : 12,
+            flexShrink: 0,
           }}
         >
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 9, fontSize: 20, fontWeight: 800 }}>
-              <Palette size={20} color="var(--accent)" />
+          <div style={{ minWidth: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: isShort ? 7 : 9, fontSize: isShort ? 15.5 : 20, fontWeight: 800 }}>
+              <Palette size={isShort ? 16 : 20} color="var(--accent)" />
               <span>外观与设置</span>
             </div>
-            <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 3 }}>
-              皮肤、音频歌单与个人形象仅保存在本地（联机仅自己可见，昵称同步进房间）
-            </div>
+            {!isShort && (
+              <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 3 }}>
+                皮肤、音频歌单与个人形象仅保存在本地（联机仅自己可见，昵称同步进房间）
+              </div>
+            )}
           </div>
-          <button
-            className="btn-glass"
-            style={{ padding: '8px 16px', fontSize: 14, fontWeight: 600 }}
-            onClick={onClose}
-          >
-            <X size={16} /> 关闭
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: isShort ? 6 : 8, flexShrink: 0 }}>
+            {isShort && (
+              <>
+                <button
+                  type="button"
+                  className="lab-chip"
+                  style={{ padding: '4px 9px', fontSize: 11.5, borderStyle: 'dashed', borderColor: 'var(--accent-border)', color: 'var(--accent)' }}
+                  onClick={() => setSavingPreset((v) => !v)}
+                >
+                  <BookmarkPlus size={12} /> 存皮肤
+                </button>
+                <button
+                  type="button"
+                  className="btn-glass"
+                  style={{ padding: '4px 9px', fontSize: 11.5 }}
+                  onClick={onResetDefaults}
+                >
+                  <RotateCcw size={12} /> 默认
+                </button>
+              </>
+            )}
+            <button
+              className="btn-glass"
+              style={{ padding: isShort ? '5px 11px' : '8px 16px', fontSize: isShort ? 12.5 : 14, fontWeight: 600 }}
+              onClick={onClose}
+            >
+              <X size={isShort ? 14 : 16} /> 关闭
+            </button>
+          </div>
         </div>
 
-        {/* 4 大分栏切换 */}
+        {/* 手机横屏：内联弹出皮肤保存条（不常驻占用底部空间） */}
+        {isShort && savingPreset && (
+          <div
+            style={{
+              padding: '6px max(12px, env(safe-area-inset-right)) 6px max(12px, env(safe-area-inset-left))',
+              borderBottom: '1px solid rgba(255,255,255,0.08)',
+              background: 'rgba(0,0,0,0.28)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6,
+              flexWrap: 'wrap',
+              flexShrink: 0,
+            }}
+          >
+            <input
+              autoFocus
+              className="lab-input"
+              style={{ width: 150, fontSize: 12, padding: '4px 8px' }}
+              placeholder="命名皮肤方案..."
+              maxLength={14}
+              value={presetName}
+              onChange={(e) => setPresetName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') submitPreset();
+                if (e.key === 'Escape') {
+                  setSavingPreset(false);
+                  setPresetName('');
+                }
+              }}
+            />
+            <button className="btn-primary" style={{ padding: '4px 10px', fontSize: 12 }} onClick={submitPreset}>
+              <Check size={12} /> 保存
+            </button>
+            {skinPresets.map((p) => (
+              <div key={p.id} className="lab-chip" style={{ padding: '3px 6px', fontSize: 11.5 }}>
+                <button
+                  type="button"
+                  style={{ background: 'none', border: 'none', color: 'inherit', font: 'inherit', cursor: 'pointer', padding: 0 }}
+                  onClick={() => onApplySkinPreset(p)}
+                >
+                  {p.name}
+                </button>
+                <button
+                  type="button"
+                  style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: 0, display: 'inline-flex' }}
+                  onClick={() => onDeleteSkinPreset(p.id)}
+                >
+                  <X size={10} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* 主体容器：手机横屏改为「左竖排分栏 + 右全高内容」（类似王者荣耀设置），桌面端维持顶部横排 */}
         <div
           style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(4, 1fr)',
-            gap: 8,
-            padding: '10px 24px',
-            borderBottom: '1px solid rgba(255,255,255,0.07)',
+            flex: 1,
+            minHeight: 0,
+            display: 'flex',
+            flexDirection: isShort ? 'row' : 'column',
+            overflow: 'hidden',
           }}
         >
+        {/* 4 大分栏切换 */}
+        <div
+          style={
+            isShort
+              ? {
+                  width: 'max(86px, calc(74px + env(safe-area-inset-left)))',
+                  padding: '10px 8px max(10px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left))',
+                  borderRight: '1px solid rgba(255,255,255,0.08)',
+                  background: 'rgba(0,0,0,0.2)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8,
+                  flexShrink: 0,
+                  overflowY: 'auto',
+                }
+              : {
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(4, 1fr)',
+                  gap: 8,
+                  padding: '10px 24px',
+                  borderBottom: '1px solid rgba(255,255,255,0.07)',
+                  flexShrink: 0,
+                }
+          }
+        >
           {([
-            { id: 'bg', label: '背景', icon: <ImageIcon size={15} /> },
-            { id: 'audio', label: '音乐', icon: <Music size={15} /> },
-            { id: 'card', label: '卡牌', icon: <Layers size={15} /> },
-            { id: 'profile', label: '头像', icon: <User size={15} /> },
+            { id: 'bg', label: '背景', icon: <ImageIcon size={isShort ? 14 : 15} /> },
+            { id: 'audio', label: '音乐', icon: <Music size={isShort ? 14 : 15} /> },
+            { id: 'card', label: '卡牌', icon: <Layers size={isShort ? 14 : 15} /> },
+            { id: 'profile', label: '头像', icon: <User size={isShort ? 14 : 15} /> },
           ] as { id: AppearanceTab; label: string; icon: React.ReactNode }[]).map((item) => (
             <button
               key={item.id}
               type="button"
               className={`lab-chip ${tab === item.id ? 'active' : ''}`}
-              style={{ justifyContent: 'center', padding: '9px 12px', fontSize: 14.5, gap: 7 }}
+              style={{
+                justifyContent: 'center',
+                padding: isShort ? '10px 8px' : '9px 12px',
+                fontSize: isShort ? 13 : 14.5,
+                gap: isShort ? 5 : 7,
+                width: isShort ? '100%' : undefined,
+                borderRadius: isShort ? 10 : undefined,
+              }}
               onClick={() => setTab(item.id)}
             >
               {item.icon}
@@ -278,18 +403,33 @@ export const AppearanceModal: React.FC<AppearanceModalProps> = ({
         </div>
 
         {/* 分栏内容区 */}
-        <div style={{ flex: 1, overflowY: 'auto', padding: '18px 24px', display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div
+          style={{
+            flex: 1,
+            minHeight: 0,
+            minWidth: 0,
+            overflowY: 'auto',
+            overscrollBehavior: 'contain',
+            WebkitOverflowScrolling: 'touch',
+            padding: isShort
+              ? '10px max(14px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) 14px'
+              : '18px 24px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: isShort ? 12 : 16,
+          }}
+        >
           {/* ---------- 背景 ---------- */}
           {tab === 'bg' && (
             <>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: isShort ? 7 : 10 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', flexWrap: 'wrap', gap: 6 }}>
-                  <div style={{ fontSize: 14.5, fontWeight: 700, color: 'var(--accent)' }}>经典绒面桌布</div>
+                  <div style={{ fontSize: isShort ? 13 : 14.5, fontWeight: 700, color: 'var(--accent)' }}>经典绒面桌布</div>
                   {settings.bg.customBgImageId && (
                     <span style={{ fontSize: 11.5, color: 'var(--text-dim)' }}>当前启用自定义背景图，清除后显示内置桌布</span>
                   )}
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(175px, 1fr))', gap: 10 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: isShort ? 'repeat(auto-fill, minmax(126px, 1fr))' : 'repeat(auto-fill, minmax(175px, 1fr))', gap: isShort ? 8 : 10 }}>
                   {BUILTIN_THEME_OPTIONS.map((t) => {
                     const active = settings.bg.tableStyle === 'felt' && settings.bg.theme === t.id && !settings.bg.customBgImageId;
                     return (
@@ -299,24 +439,29 @@ export const AppearanceModal: React.FC<AppearanceModalProps> = ({
                         onClick={() => patchBg({ tableStyle: 'felt', theme: t.id })}
                         style={{
                           textAlign: 'left',
-                          padding: 9,
-                          borderRadius: 13,
+                          width: '100%',
+                          padding: isShort ? 7 : 9,
+                          borderRadius: isShort ? 11 : 13,
                           background: active ? 'var(--accent-soft)' : 'rgba(255,255,255,0.035)',
                           border: `1.5px solid ${active ? 'var(--accent)' : 'rgba(255,255,255,0.09)'}`,
                           cursor: 'pointer',
                           display: 'flex',
                           flexDirection: 'column',
-                          gap: 6,
+                          alignItems: 'stretch',
+                          gap: isShort ? 5 : 6,
                           color: 'var(--text-main)',
                         }}
                       >
                         <div
                           style={{
-                            height: 54,
-                            borderRadius: 8,
+                            width: '100%',
+                            height: isShort ? 44 : 54,
+                            flexShrink: 0,
+                            borderRadius: 7,
                             background: t.swatch,
                             border: '1px solid rgba(255,255,255,0.12)',
                             position: 'relative',
+                            display: 'block',
                           }}
                         >
                           <div
@@ -341,12 +486,12 @@ export const AppearanceModal: React.FC<AppearanceModalProps> = ({
                           />
                         </div>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4 }}>
-                          <span style={{ fontSize: 13.5, fontWeight: 700 }}>{t.name}</span>
+                          <span style={{ fontSize: isShort ? 12.5 : 13.5, fontWeight: 700 }}>{t.name}</span>
                           {active && (
-                            <span style={{ fontSize: 10.5, color: 'var(--accent)', fontWeight: 700 }}>使用中</span>
+                            <span style={{ fontSize: 10, color: 'var(--accent)', fontWeight: 700 }}>使用中</span>
                           )}
                         </div>
-                        <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{t.desc}</div>
+                        <div style={{ fontSize: isShort ? 10 : 11, color: 'var(--text-muted)', lineHeight: 1.3 }}>{t.desc}</div>
                       </button>
                     );
                   })}
@@ -354,13 +499,13 @@ export const AppearanceModal: React.FC<AppearanceModalProps> = ({
               </div>
 
               {/* 意境桌布 */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: isShort ? 7 : 10 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                  <div style={{ fontSize: 14.5, fontWeight: 700, color: 'var(--accent)' }}>意境桌布</div>
+                  <div style={{ fontSize: isShort ? 13 : 14.5, fontWeight: 700, color: 'var(--accent)' }}>意境桌布</div>
                   <button
                     type="button"
                     className={`lab-chip ${settings.bg.tableMotion ? 'active' : ''}`}
-                    style={{ padding: '5px 11px', fontSize: 12 }}
+                    style={{ padding: '4px 10px', fontSize: 11.5 }}
                     onClick={() => patchBg({ tableMotion: !settings.bg.tableMotion })}
                   >
                     <Sparkles size={12} />
@@ -368,7 +513,7 @@ export const AppearanceModal: React.FC<AppearanceModalProps> = ({
                   </button>
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(195px, 1fr))', gap: 10 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: isShort ? 'repeat(auto-fill, minmax(140px, 1fr))' : 'repeat(auto-fill, minmax(195px, 1fr))', gap: isShort ? 8 : 10 }}>
                   {RICH_TABLE_STYLE_OPTIONS.map((s) => {
                     const active = settings.bg.tableStyle === s.id && !settings.bg.customBgImageId;
                     return (
@@ -378,33 +523,38 @@ export const AppearanceModal: React.FC<AppearanceModalProps> = ({
                         onClick={() => patchBg({ tableStyle: s.id })}
                         style={{
                           textAlign: 'left',
-                          padding: 8,
-                          borderRadius: 13,
+                          width: '100%',
+                          padding: isShort ? 6 : 8,
+                          borderRadius: isShort ? 11 : 13,
                           background: active ? 'var(--accent-soft)' : 'rgba(255,255,255,0.035)',
                           border: `1.5px solid ${active ? 'var(--accent)' : 'rgba(255,255,255,0.09)'}`,
                           cursor: 'pointer',
                           display: 'flex',
                           flexDirection: 'column',
-                          gap: 6,
+                          alignItems: 'stretch',
+                          gap: isShort ? 5 : 6,
                           color: 'var(--text-main)',
                         }}
                       >
                         <div
                           style={{
-                            height: 76,
-                            borderRadius: 8,
+                            width: '100%',
+                            height: isShort ? 58 : 76,
+                            flexShrink: 0,
+                            borderRadius: 7,
                             overflow: 'hidden',
                             position: 'relative',
                             border: '1px solid rgba(255,255,255,0.12)',
+                            display: 'block',
                           }}
                         >
                           <TableBackdrop styleId={s.id} motion={false} compact />
                         </div>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4 }}>
-                          <span style={{ fontSize: 13.5, fontWeight: 700 }}>{s.name}</span>
+                          <span style={{ fontSize: isShort ? 12.5 : 13.5, fontWeight: 700 }}>{s.name}</span>
                           <span
                             style={{
-                              fontSize: 10.5,
+                              fontSize: 10,
                               fontWeight: 700,
                               color: active ? 'var(--accent)' : 'var(--text-dim)',
                             }}
@@ -412,7 +562,7 @@ export const AppearanceModal: React.FC<AppearanceModalProps> = ({
                             {active ? '使用中' : s.tag}
                           </span>
                         </div>
-                        <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{s.desc}</div>
+                        <div style={{ fontSize: isShort ? 10 : 11, color: 'var(--text-muted)', lineHeight: 1.3 }}>{s.desc}</div>
                       </button>
                     );
                   })}
@@ -1477,7 +1627,7 @@ export const AppearanceModal: React.FC<AppearanceModalProps> = ({
               {/* 头像框样式 */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--accent)' }}>头像框（兼容地主皇冠）</div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 12 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: isShort ? 'repeat(2, minmax(0, 1fr))' : 'repeat(auto-fit, minmax(210px, 1fr))', gap: isShort ? 8 : 12 }}>
                   {AVATAR_FRAME_OPTIONS.map((f) => {
                     const active = settings.profile.avatarFrameId === f.id;
                     return (
@@ -1763,7 +1913,7 @@ export const AppearanceModal: React.FC<AppearanceModalProps> = ({
                 </div>
               </div>
 
-              {/* AI 形象包预留 */}
+        {/* 气泡样式按钮显式 stretch，兼容所有安卓 WebView */}
               <div
                 style={{
                   padding: 14,
@@ -1786,8 +1936,10 @@ export const AppearanceModal: React.FC<AppearanceModalProps> = ({
             </>
           )}
         </div>
+        </div>
 
-        {/* 底部：整套皮肤方案保存 / 切换 + 一键恢复默认 */}
+        {/* 底部：整套皮肤方案保存 / 切换 + 一键恢复默认（仅桌面端常驻底部，手机横屏已合入顶栏腾出高度） */}
+        {!isShort && (
         <div
           style={{
             padding: '13px 24px',
@@ -1882,6 +2034,7 @@ export const AppearanceModal: React.FC<AppearanceModalProps> = ({
             <RotateCcw size={13} /> 恢复默认
           </button>
         </div>
+        )}
       </div>
     </div>
   );

@@ -80,7 +80,7 @@ export const HomeZoneModal: React.FC<HomeZoneModalProps> = ({
         alignItems: 'center',
         justifyContent: 'center',
         padding: isShort
-          ? '10px max(14px, env(safe-area-inset-right)) 10px max(14px, env(safe-area-inset-left))'
+          ? '10px max(16px, env(safe-area-inset-left), env(safe-area-inset-right))'
           : '24px 28px',
         overflowY: 'auto',
       }}
@@ -159,7 +159,7 @@ export const HomeZoneModal: React.FC<HomeZoneModalProps> = ({
       >
         {/* 卡片 1：联机房间 */}
         <motion.div
-          whileHover={{ y: -4 }}
+          whileHover={isShort ? undefined : { y: -4 }}
           transition={{ duration: 0.16 }}
           style={{
             borderRadius: isShort ? 15 : 24,
@@ -233,7 +233,7 @@ export const HomeZoneModal: React.FC<HomeZoneModalProps> = ({
 
         {/* 卡片 2：单机定局 */}
         <motion.div
-          whileHover={{ y: -4 }}
+          whileHover={isShort ? undefined : { y: -4 }}
           transition={{ duration: 0.16 }}
           style={{
             borderRadius: isShort ? 15 : 24,
@@ -306,7 +306,7 @@ export const HomeZoneModal: React.FC<HomeZoneModalProps> = ({
 
         {/* 卡片 3：自由实验模式 */}
         <motion.div
-          whileHover={{ y: -4 }}
+          whileHover={isShort ? undefined : { y: -4 }}
           transition={{ duration: 0.16 }}
           style={{
             borderRadius: isShort ? 15 : 24,
