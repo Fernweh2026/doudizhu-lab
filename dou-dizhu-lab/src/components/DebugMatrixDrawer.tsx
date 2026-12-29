@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Flame, ArrowLeft, ArrowRight, BarChart3, BookmarkPlus, Check, Clock, Copy, History, Home, Layers, Lock, Play, RefreshCw, RotateCcw, SlidersHorizontal, Sparkles, Trash2, Trophy, X } from 'lucide-react';
 import { summarizeDeck } from '../engine/deck';
 import { DEFAULT_WIN_STREAK_CONFIG, getWinStreakMultiplier, normalizeWinStreakConfig } from '../engine/gameEngine';
@@ -187,6 +187,15 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
   const [savingPreset, setSavingPreset] = useState(false);
   const [presetName, setPresetName] = useState('');
   const [copiedPresets, setCopiedPresets] = useState(false);
+  const [isShort, setIsShort] = useState(() =>
+    typeof window !== 'undefined' ? window.innerHeight <= 520 : false
+  );
+
+  useEffect(() => {
+    const onResize = () => setIsShort(window.innerHeight <= 520);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   const handleCopyPresetsJson = () => {
     const payload = {
@@ -1394,6 +1403,171 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
 
   // ---------------- 全屏居中开局配置大厅 ----------------
   if (isSetup) {
+    if (isShort) {
+      const hPad = 'max(14px, env(safe-area-inset-left), env(safe-area-inset-right))';
+      return (
+        <div
+          className="setup-lab-modal"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 50,
+            display: 'flex',
+            flexDirection: 'column',
+            background: 'rgba(8, 16, 16, 0.96)',
+          }}
+        >
+          <div
+            style={{
+              width: '100%',
+              height: '100%',
+              maxHeight: '100dvh',
+              display: 'flex',
+              flexDirection: 'column',
+              background: 'rgba(11, 18, 20, 0.98)',
+              overflow: 'hidden',
+            }}
+          >
+            {/* 手机横屏：头部与预设栏纳入滚动容器，向下滑时整体翻上去 */}
+            <div
+              style={{
+                flex: 1,
+                minHeight: 0,
+                overflowY: 'auto',
+                WebkitOverflowScrolling: 'touch',
+                overscrollBehavior: 'contain',
+                paddingTop: 'max(10px, env(safe-area-inset-top))',
+                paddingBottom: 14,
+                paddingLeft: hPad,
+                paddingRight: hPad,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 12,
+              }}
+            >
+              <div
+                style={{
+                  paddingBottom: 10,
+                  borderBottom: '1px solid rgba(255,255,255,0.08)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 9,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: 19, fontWeight: 800, letterSpacing: '0.02em', lineHeight: 1.2 }}>
+                      斗地主实验台
+                    </div>
+                    <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>
+                      牌库组块与出牌规则配置（对局中可热切换出牌规则）
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                    {onReturnToHome && (
+                      <button
+                        className="btn-glass"
+                        style={{ padding: '6px 12px', fontSize: 12.5, fontWeight: 600 }}
+                        onClick={onReturnToHome}
+                        title="返回游戏选区"
+                      >
+                        <Home size={14} /> 返回选区
+                      </button>
+                    )}
+                    {canReturnToGame && onReturnToGame && (
+                      <button
+                        className="btn-glass"
+                        style={{
+                          padding: '6px 12px',
+                          fontSize: 12.5,
+                          fontWeight: 600,
+                          borderColor: 'var(--accent-border)',
+                          color: 'var(--accent)',
+                        }}
+                        onClick={onReturnToGame}
+                        title="返回当前牌桌"
+                      >
+                        <X size={14} /> 返回牌桌
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div>{presetBar}</div>
+              </div>
+
+              {classicDiffBanner}
+
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
+                  gap: 16,
+                }}
+              >
+                {verticalAxis}
+                {horizontalAxis}
+              </div>
+
+              {globalSettingsSection}
+            </div>
+
+            {/* 紧凑单行底栏：大幅压低高度，为滚动视窗腾出空间 */}
+            <div
+              style={{
+                flexShrink: 0,
+                paddingTop: 7,
+                paddingBottom: 'max(7px, env(safe-area-inset-bottom))',
+                paddingLeft: hPad,
+                paddingRight: hPad,
+                borderTop: '1px solid rgba(255,255,255,0.1)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+                flexWrap: 'nowrap',
+                background: 'rgba(6, 11, 13, 0.94)',
+              }}
+            >
+              <div
+                style={{
+                  fontSize: 12,
+                  color: 'var(--text-muted)',
+                  minWidth: 0,
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                }}
+              >
+                <strong style={{ color: 'var(--accent)' }}>{summary.totalCards} 张</strong> ·{' '}
+                {deckConfig.suitCount} 花色{deckConfig.extraFaceCards > 0 ? ` + ${deckConfig.extraFaceCards} 花牌` : ''} ·{' '}
+                每人 <strong>{summary.activeDeal.handPerPlayer}</strong> / 底牌 <strong>{summary.activeDeal.bottomCards}</strong>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                {canReturnToGame && onReturnToGame && (
+                  <button
+                    className="btn-glass"
+                    style={{ padding: '7px 12px', fontSize: 12.5, whiteSpace: 'nowrap' }}
+                    onClick={onReturnToGame}
+                  >
+                    返回当前牌局
+                  </button>
+                )}
+                <button
+                  className="btn-primary"
+                  disabled={rulesReadOnly}
+                  style={{ padding: '7px 18px', fontSize: 13.5, whiteSpace: 'nowrap' }}
+                  onClick={onStartGame}
+                >
+                  <Play size={14} fill="currentColor" />{' '}
+                  {rulesReadOnly ? '等待房主发牌' : canReturnToGame ? '重新发牌' : '启动牌桌并开始发牌'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div
         className="setup-lab-modal"
