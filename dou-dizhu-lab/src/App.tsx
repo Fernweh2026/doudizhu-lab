@@ -206,6 +206,7 @@ export const App: React.FC = () => {
   const [skinPresets, setSkinPresets] = useState<SkinPreset[]>(loadSkinPresets);
   const [appearanceModalOpen, setAppearanceModalOpen] = useState(false);
   const autoPausedByAppearanceRef = React.useRef(false);
+  const autoPausedBySetupRef = React.useRef(false);
   const [customBgAssets, setCustomBgAssets] = useState<MediaAssetSummary[]>([]);
   const [customBgmAssets, setCustomBgmAssets] = useState<MediaAssetSummary[]>([]);
   const [customAvatarAssets, setCustomAvatarAssets] = useState<MediaAssetSummary[]>([]);
@@ -769,6 +770,7 @@ export const App: React.FC = () => {
       setShowSetup(false);
       setDrawerOpen(false);
       setPaused(false);
+      autoPausedBySetupRef.current = false;
       setRevealHands(false); // 重打允许随时点「明牌」开启透视，默认先保持关闭
       const rootId = record.rematchOfId ?? record.id;
       const rootLabel = record.rematchOfLabel ?? record.presetName;
@@ -1077,6 +1079,7 @@ export const App: React.FC = () => {
       setShowSetup(false);
       setDrawerOpen(false);
       setPaused(false);
+      autoPausedBySetupRef.current = false;
       setMultiModalOpen(false);
       const found = [...effectiveBuiltinPresets, ...customPresets].find((p) => p.id === activePresetId);
       const name = found?.name ?? '未命名搭配';
@@ -1324,6 +1327,29 @@ export const App: React.FC = () => {
     }
   }, []);
 
+  const handleOpenSetup = useCallback(() => {
+    const phase = gameStateRef.current.phase;
+    const canAutoPause =
+      multiModeRef.current === 'idle' &&
+      !replayRecordRef.current &&
+      !showHomeRef.current &&
+      (phase === 'bidding' || phase === 'playing') &&
+      !paused;
+    if (canAutoPause) {
+      autoPausedBySetupRef.current = true;
+      setPaused(true);
+    }
+    setShowSetup(true);
+  }, [paused]);
+
+  const handleCloseSetup = useCallback(() => {
+    setShowSetup(false);
+    if (autoPausedBySetupRef.current) {
+      autoPausedBySetupRef.current = false;
+      setPaused(false);
+    }
+  }, []);
+
   // 注册安卓系统返回键钩子：优先关闭弹窗/抽屉/实验台，避免直接误退 App
   useEffect(() => {
     const win = window as unknown as { __handleAndroidBack?: () => boolean };
@@ -1345,7 +1371,7 @@ export const App: React.FC = () => {
         return true;
       }
       if (showSetup && gameStateRef.current.phase !== 'setup') {
-        setShowSetup(false);
+        handleCloseSetup();
         return true;
       }
       if (trackerOpenSetterRef.current && trackerOpenSetterRef.current(false)) {
@@ -1356,7 +1382,7 @@ export const App: React.FC = () => {
     return () => {
       delete win.__handleAndroidBack;
     };
-  }, [appearanceModalOpen, multiModalOpen, replayModalOpen, drawerOpen, showSetup]);
+  }, [appearanceModalOpen, multiModalOpen, replayModalOpen, drawerOpen, showSetup, handleCloseAppearance, handleCloseSetup]);
 
   const displayState = replayState ?? gameState;
   const canReveal = multiMode === 'idle' && (Boolean(replayRecord) || Boolean(rematchSource));
@@ -1433,6 +1459,7 @@ export const App: React.FC = () => {
         }}
         onAbortGame={() => {
           setPaused(false);
+          autoPausedBySetupRef.current = false;
           if (gameState.recordedActions.length > 0 || gameState.playCount > 0) {
             const pausedRec = buildMatchRecord(gameState, {
               paused: true,
@@ -1494,7 +1521,7 @@ export const App: React.FC = () => {
           setReplayModalOpen(true);
         }}
         onOpenMultiplayer={() => setMultiModalOpen(true)}
-        onOpenSetup={() => setShowSetup(true)}
+        onOpenSetup={handleOpenSetup}
         onRedeal={handleStartGame}
         onUndo={() => {
           if (!canUndo) return;
@@ -1563,8 +1590,9 @@ export const App: React.FC = () => {
           onResetBuiltinPreset={handleResetBuiltinPreset}
           onDeleteCustomPreset={handleDeleteCustomPreset}
           onStartGame={handleStartGame}
-          onReturnToGame={() => setShowSetup(false)}
+          onReturnToGame={handleCloseSetup}
           onReturnToHome={() => {
+            autoPausedBySetupRef.current = false;
             setShowSetup(false);
             setShowHome(true);
           }}

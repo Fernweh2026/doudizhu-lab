@@ -1407,7 +1407,7 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
       const hPad = 'max(14px, env(safe-area-inset-left), env(safe-area-inset-right))';
       return (
         <div
-          className="setup-lab-modal"
+          className="setup-lab-modal setup-lab-modal-short"
           style={{
             position: 'fixed',
             inset: 0,
@@ -1436,6 +1436,9 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
                 overflowY: 'auto',
                 WebkitOverflowScrolling: 'touch',
                 overscrollBehavior: 'contain',
+                contain: 'layout paint style',
+                willChange: 'scroll-position',
+                transform: 'translateZ(0)',
                 paddingTop: 'max(10px, env(safe-area-inset-top))',
                 paddingBottom: 14,
                 paddingLeft: hPad,

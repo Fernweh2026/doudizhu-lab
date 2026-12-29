@@ -290,6 +290,9 @@ export const GameTable: React.FC<GameTableProps> = ({
   const [confettiKey, setConfettiKey] = useState<string | null>(null);
   const celebratedKeyRef = useRef<string | null>(null);
   const [toastBanner, setToastBanner] = useState<GameState['lastBanner']>(null);
+  const [musicToast, setMusicToast] = useState<string | null>(null);
+  const pendingMusicToastRef = useRef(false);
+  const musicToastTimerRef = useRef<number | null>(null);
   const [trackerOpen, setTrackerOpen] = useState(false);
   const [scoreBoardOpen, setScoreBoardOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -498,6 +501,25 @@ export const GameTable: React.FC<GameTableProps> = ({
     const timer = window.setTimeout(() => setToastBanner(null), 1650);
     return () => window.clearTimeout(timer);
   }, [toastBanner?.id, state.lastBanner?.id]);
+
+  // 手机横屏切换背景音乐时短暂弹出当前曲名提示
+  useEffect(() => {
+    if (!pendingMusicToastRef.current) return;
+    pendingMusicToastRef.current = false;
+    const label = activeTrackLabel ?? MUSIC_STYLE_LABELS[musicStyle];
+    setMusicToast(label);
+    if (musicToastTimerRef.current) window.clearTimeout(musicToastTimerRef.current);
+    musicToastTimerRef.current = window.setTimeout(() => {
+      setMusicToast(null);
+      musicToastTimerRef.current = null;
+    }, 1600);
+  }, [activeTrackLabel, musicStyle]);
+
+  useEffect(() => {
+    return () => {
+      if (musicToastTimerRef.current) window.clearTimeout(musicToastTimerRef.current);
+    };
+  }, []);
 
   // 轮次切换（点完「不出」或出牌后）或结算时淡出手动操作提示
   useEffect(() => {
@@ -776,9 +798,9 @@ export const GameTable: React.FC<GameTableProps> = ({
     const maxRowW = Math.max(180, Math.min(265, Math.floor(viewport.w * 0.31)));
     const overlap =
       singleRowMobile && sorted.length > 1
-        ? -Math.min(26, Math.max(14, Math.ceil(36 - (maxRowW - 36) / (sorted.length - 1))))
+        ? -Math.min(27, Math.max(20, Math.ceil(36 - (maxRowW - 36) / (sorted.length - 1))))
         : cardSize === 'sm'
-        ? -27
+        ? -33
         : isCompact
         ? -21
         : -20;
@@ -1688,12 +1710,17 @@ export const GameTable: React.FC<GameTableProps> = ({
                     )}
                     <button
                       className="btn-glass"
-                      style={{ padding: '6px 8px', fontSize: 11.5, justifyContent: 'center' }}
+                      style={{ padding: '6px 8px', fontSize: 11.5, justifyContent: 'center', gap: 4, minWidth: 0 }}
                       onClick={() => {
+                        pendingMusicToastRef.current = true;
                         onCycleMusic();
                       }}
+                      title={`当前配乐：${activeTrackLabel ?? MUSIC_STYLE_LABELS[musicStyle]}`}
                     >
-                      <Music size={12} /> 换曲
+                      <Music size={12} style={{ flexShrink: 0 }} />
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {activeTrackLabel ?? MUSIC_STYLE_LABELS[musicStyle]}
+                      </span>
                     </button>
                     <button
                       className="btn-glass"
@@ -2133,6 +2160,48 @@ export const GameTable: React.FC<GameTableProps> = ({
                 </motion.div>
               );
             })}
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* 手机横屏切歌轻提示（菜单开着时也能清晰看到当前曲名） */}
+      <AnimatePresence>
+        {isCompact && musicToast && (
+          <div
+            style={{
+              position: 'fixed',
+              top: 44,
+              left: 0,
+              right: 0,
+              display: 'flex',
+              justifyContent: 'center',
+              zIndex: 55,
+              pointerEvents: 'none',
+            }}
+          >
+            <motion.div
+              key={musicToast}
+              initial={{ opacity: 0, y: -6, scale: 0.94 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -6, scale: 0.95 }}
+              transition={{ duration: 0.18 }}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                padding: '4px 12px',
+                borderRadius: 999,
+                fontSize: 11.5,
+                fontWeight: 600,
+                background: 'rgba(10, 18, 20, 0.9)',
+                border: '1px solid var(--accent-border)',
+                color: 'var(--accent)',
+                boxShadow: '0 6px 18px rgba(0,0,0,0.45)',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              <Music size={11} /> {musicToast}
+            </motion.div>
           </div>
         )}
       </AnimatePresence>
@@ -3123,7 +3192,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                       transition={{ duration: 0.18 }}
                       style={
                         isCompact
-                          ? { position: 'absolute', left: 0, bottom: 'calc(100% + 8px)', zIndex: 25 }
+                          ? { position: 'absolute', left: 0, bottom: 'calc(100% + 18px)', zIndex: 25 }
                           : { marginLeft: 14 }
                       }
                     >
