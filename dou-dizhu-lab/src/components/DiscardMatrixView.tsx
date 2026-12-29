@@ -49,17 +49,17 @@ export const DiscardMatrixView: React.FC<DiscardMatrixViewProps> = ({
     });
   }, [state, statusMap]);
 
-  // ---------- 横版记牌条（两行居中展开在牌桌中央） ----------
+  // ---------- 横版记牌条（单行精简展开在牌桌空区，避免遮挡左右出牌） ----------
   if (layout === 'horizontal') {
-    const cols = Math.ceil(rankSummary.length / 2);
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: `repeat(${cols}, minmax(44px, 1fr))`,
-            gap: 5,
+            gridTemplateColumns: `repeat(${rankSummary.length}, minmax(30px, 1fr))`,
+            gap: 3,
             alignItems: 'stretch',
+            overflowX: 'auto',
           }}
         >
           {rankSummary.map(({ rank, cards, remaining }) => {
@@ -74,24 +74,24 @@ export const DiscardMatrixView: React.FC<DiscardMatrixViewProps> = ({
                   flexDirection: 'column',
                   alignItems: 'center',
                   justifyContent: 'space-between',
-                  gap: 4,
-                  padding: '6px 4px 6px',
-                  borderRadius: 9,
+                  gap: 2.5,
+                  padding: '4px 2px 4px',
+                  borderRadius: 7,
                   cursor: 'pointer',
                   font: 'inherit',
                   background: isInspected
-                    ? 'rgba(216,183,116,0.18)'
+                    ? 'rgba(216,183,116,0.22)'
                     : remaining === 0
-                    ? 'rgba(255,255,255,0.025)'
-                    : 'rgba(255,255,255,0.06)',
+                    ? 'rgba(255,255,255,0.03)'
+                    : 'rgba(255,255,255,0.075)',
                   border: `1px solid ${
                     isInspected
                       ? 'var(--accent-border)'
                       : remaining >= 4
-                      ? 'rgba(243,183,120,0.42)'
+                      ? 'rgba(243,183,120,0.48)'
                       : rank.isExtraFace
-                      ? 'rgba(216,183,116,0.28)'
-                      : 'rgba(255,255,255,0.08)'
+                      ? 'rgba(216,183,116,0.34)'
+                      : 'rgba(255,255,255,0.1)'
                   }`,
                 }}
                 title={`${rank.label}：外面剩 ${remaining} 张（点击查看各花色）`}
@@ -99,7 +99,7 @@ export const DiscardMatrixView: React.FC<DiscardMatrixViewProps> = ({
               {/* 点数 */}
               <div
                 style={{
-                  fontSize: rank.isJoker ? 10 : 12,
+                  fontSize: rank.isJoker ? 9.5 : 11,
                   fontWeight: 700,
                   lineHeight: 1.1,
                   whiteSpace: 'nowrap',
@@ -120,7 +120,7 @@ export const DiscardMatrixView: React.FC<DiscardMatrixViewProps> = ({
               <div
                 style={{
                   fontFamily: 'var(--font-mono)',
-                  fontSize: 14,
+                  fontSize: 13,
                   fontWeight: 700,
                   lineHeight: 1,
                   color:
@@ -135,22 +135,22 @@ export const DiscardMatrixView: React.FC<DiscardMatrixViewProps> = ({
               </div>
 
               {/* 各花色状态微点（金=手牌，亮白=未现，暗灰=已出） */}
-              <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 2.5, maxWidth: 32 }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 2, maxWidth: 26 }}>
                 {cards.map((c) => {
                   const st = statusMap.get(c.id);
                   return (
                     <span
                       key={c.id}
                       style={{
-                        width: 5,
-                        height: 5,
+                        width: 4.5,
+                        height: 4.5,
                         borderRadius: '50%',
                         background:
                           st === 'played'
-                            ? 'rgba(255,255,255,0.12)'
+                            ? 'rgba(255,255,255,0.14)'
                             : st === 'mine'
                             ? 'var(--accent)'
-                            : 'rgba(255,255,255,0.52)',
+                            : 'rgba(255,255,255,0.58)',
                       }}
                       title={`${c.isJoker ? c.label : `${SUIT_META[c.suit].name}${rank.label}`} · ${st === 'played' ? '已出' : st === 'mine' ? '手牌' : '未现'}`}
                     />
@@ -214,7 +214,7 @@ export const DiscardMatrixView: React.FC<DiscardMatrixViewProps> = ({
           );
         })()}
 
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, fontSize: 10, color: 'var(--text-dim)', padding: '0 2px', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, fontSize: 10, color: 'rgba(243,241,235,0.58)', padding: '0 2px', flexWrap: 'wrap' }}>
           <div style={{ display: 'flex', gap: 10 }}>
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
               <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--accent)' }} /> 手牌

@@ -2,9 +2,15 @@ export type MusicStyle = 'off' | 'gothic' | 'garden' | 'happy';
 
 export const MUSIC_STYLE_LABELS: Record<MusicStyle, string> = {
   off: '无配乐',
-  gothic: '哥特八音盒',
-  garden: '俏皮花园',
-  happy: '欢乐牌桌',
+  gothic: '鼓韵对弈',
+  garden: '新春雅乐',
+  happy: '京韵欢牌',
+};
+
+const MUSIC_STYLE_VOLUME: Record<Exclude<MusicStyle, 'off'>, number> = {
+  gothic: 0.36,
+  garden: 0.26,
+  happy: 0.34,
 };
 
 let audioCtx: AudioContext | null = null;
@@ -13,10 +19,89 @@ let bgmGain: GainNode | null = null;
 let sfxGain: GainNode | null = null;
 
 let sfxMuted = false;
+let sfxVolumeLevel = 0.72;
+let bgmVolumeScale = 0.34;
+let autoPauseEnabled = true;
 let currentStyle: MusicStyle = 'off';
+let currentTrackId: string = 'off';
+let currentCustomUrl: string | null = null;
 let schedulerTimer: number | null = null;
 let stepIndex = 0;
 let htmlAudio: HTMLAudioElement | null = null;
+let musicToken = 0;
+let usingSynthFallback = false;
+let pausedForBackground = false;
+let lifecycleBound = false;
+
+function computeEffectiveBgmVolume(trackId: string): number {
+  const baseScale = Math.max(0, Math.min(1, bgmVolumeScale));
+  if (trackId === 'builtin:garden') return Math.min(1, baseScale * 0.78);
+  return baseScale;
+}
+
+// 跨 Vite HMR 记录当前播放中的 Audio 实例，防止热更新后旧实例失联继续响
+function getGlobalAudio(): HTMLAudioElement | null {
+  if (typeof window === 'undefined') return null;
+  return (window as unknown as { __ddzLabAudio?: HTMLAudioElement | null }).__ddzLabAudio ?? null;
+}
+function setGlobalAudio(audio: HTMLAudioElement | null) {
+  if (typeof window === 'undefined') return;
+  (window as unknown as { __ddzLabAudio?: HTMLAudioElement | null }).__ddzLabAudio = audio;
+}
+
+function isPageHidden(): boolean {
+  if (typeof document === 'undefined') return false;
+  return document.visibilityState === 'hidden' || document.hidden;
+}
+
+function pauseForBackground() {
+  if (!autoPauseEnabled) return;
+  if (pausedForBackground) return;
+  pausedForBackground = true;
+  stopSynthLoop();
+  if (htmlAudio) {
+    htmlAudio.pause();
+  }
+  const gAudio = getGlobalAudio();
+  if (gAudio && gAudio !== htmlAudio) {
+    gAudio.pause();
+  }
+  if (audioCtx && audioCtx.state === 'running') {
+    audioCtx.suspend().catch(() => {});
+  }
+}
+
+function resumeFromBackground() {
+  if (!pausedForBackground) return;
+  pausedForBackground = false;
+  if (currentTrackId === 'off') return;
+  if (audioCtx && audioCtx.state === 'suspended') {
+    audioCtx.resume().catch(() => {});
+  }
+  if (usingSynthFallback && currentStyle !== 'off') {
+    startSynthLoop(currentStyle);
+  } else if (htmlAudio) {
+    const myToken = musicToken;
+    htmlAudio.play().catch(() => {
+      if (myToken !== musicToken || isPageHidden()) return;
+      // 某些 WebView 恢复时拒绝自动续播，静默等待下次用户交互即可
+    });
+  }
+}
+
+function ensureLifecycleHooks() {
+  if (lifecycleBound || typeof window === 'undefined' || typeof document === 'undefined') return;
+  lifecycleBound = true;
+
+  document.addEventListener('visibilitychange', () => {
+    if (isPageHidden()) pauseForBackground();
+    else resumeFromBackground();
+  });
+  window.addEventListener('pagehide', () => pauseForBackground());
+  window.addEventListener('pageshow', () => {
+    if (!isPageHidden()) resumeFromBackground();
+  });
+}
 
 // MIDI 音高转频率
 function midiToFreq(m: number): number {
@@ -40,7 +125,7 @@ function ensureCtx(): AudioContext | null {
     bgmGain.connect(masterGain);
 
     sfxGain = audioCtx.createGain();
-    sfxGain.gain.value = sfxMuted ? 0 : 0.72;
+    sfxGain.gain.value = sfxMuted ? 0 : sfxVolumeLevel;
     sfxGain.connect(masterGain);
   }
   if (audioCtx.state === 'suspended') {
@@ -52,7 +137,31 @@ function ensureCtx(): AudioContext | null {
 export function setSoundMuted(v: boolean) {
   sfxMuted = v;
   if (sfxGain) {
-    sfxGain.gain.value = v ? 0 : 0.72;
+    sfxGain.gain.value = v ? 0 : sfxVolumeLevel;
+  }
+}
+
+export function setSfxVolume(vol: number) {
+  sfxVolumeLevel = Math.max(0, Math.min(1, vol));
+  if (sfxGain && !sfxMuted) {
+    sfxGain.gain.value = sfxVolumeLevel;
+  }
+}
+
+export function setBgmVolume(vol: number) {
+  bgmVolumeScale = Math.max(0, Math.min(1, vol));
+  if (htmlAudio) {
+    htmlAudio.volume = computeEffectiveBgmVolume(currentTrackId);
+  }
+  if (bgmGain) {
+    bgmGain.gain.value = Math.max(0.01, bgmVolumeScale * 0.65);
+  }
+}
+
+export function setAutoPauseInBackground(enabled: boolean) {
+  autoPauseEnabled = enabled;
+  if (!enabled && pausedForBackground) {
+    resumeFromBackground();
   }
 }
 
@@ -62,6 +171,17 @@ export function isSoundMuted(): boolean {
 
 export function getMusicStyle(): MusicStyle {
   return currentStyle;
+}
+
+export function playOutcomeSfx(url: string | null) {
+  if (!url || sfxMuted || sfxVolumeLevel <= 0) return;
+  try {
+    const audio = new Audio(url);
+    audio.volume = Math.max(0, Math.min(1, sfxVolumeLevel));
+    audio.play().catch(() => {});
+  } catch {
+    // ignore playback errors
+  }
 }
 
 // =========================================================================
@@ -333,47 +453,105 @@ function stopSynthLoop() {
   }
 }
 
-function stopHtmlAudio() {
-  if (htmlAudio) {
-    htmlAudio.pause();
-    htmlAudio.currentTime = 0;
-    htmlAudio = null;
+function disposeAudioElement(audio: HTMLAudioElement | null) {
+  if (!audio) return;
+  try {
+    audio.pause();
+    audio.currentTime = 0;
+    audio.removeAttribute('src');
+    audio.load();
+  } catch {
+    // ignore cleanup errors on detached audio elements
   }
 }
 
-/** 切换并启动背景音乐（优先加载 /audio/bgm-<style>.mp3，不存在则自动用内置 Web Audio 编曲） */
-export function setMusicStyle(style: MusicStyle) {
-  currentStyle = style;
+function stopHtmlAudio() {
+  const globalAudio = getGlobalAudio();
+  if (globalAudio && globalAudio !== htmlAudio) {
+    disposeAudioElement(globalAudio);
+  }
+  disposeAudioElement(htmlAudio);
+  htmlAudio = null;
+  setGlobalAudio(null);
+}
+
+/** 统一播放背景音乐（支持内置曲目与 IndexedDB 自定义 MP3 blob URL） */
+export function playBgmTrack(trackId: string, customObjectUrl?: string | null) {
+  ensureLifecycleHooks();
+  const myToken = ++musicToken;
+  currentTrackId = trackId;
+  currentCustomUrl = customObjectUrl ?? null;
+  usingSynthFallback = false;
   stopSynthLoop();
   stopHtmlAudio();
 
-  if (style === 'off' || typeof window === 'undefined') return;
+  if (trackId === 'off' || typeof window === 'undefined') {
+    currentStyle = 'off';
+    return;
+  }
+
+  let candidate: string | null = null;
+  let fallbackStyle: Exclude<MusicStyle, 'off'> | null = null;
+
+  if (trackId.startsWith('builtin:')) {
+    const key = trackId.slice('builtin:'.length) as Exclude<MusicStyle, 'off'>;
+    if (key in MUSIC_STYLE_VOLUME) {
+      currentStyle = key;
+      fallbackStyle = key;
+      candidate = `./audio/bgm-${key}.mp3`;
+    }
+  } else if (currentCustomUrl) {
+    currentStyle = 'gothic';
+    candidate = currentCustomUrl;
+  }
+
+  if (!candidate) {
+    currentStyle = 'off';
+    return;
+  }
 
   ensureCtx();
-  // 先探测用户是否放了真实 MP3 资源
-  const candidate = `/audio/bgm-${style}.mp3`;
-  const audio = new Audio(candidate);
-  audio.loop = true;
-  audio.volume = 0.28;
+  pausedForBackground = autoPauseEnabled && isPageHidden();
 
-  let fellBack = false;
+  const audio = new Audio();
+  audio.preload = 'auto';
+  audio.loop = true;
+  audio.volume = computeEffectiveBgmVolume(trackId);
+  audio.src = candidate;
+
+  // 同步登记实例，保证快速连切或 HMR 时旧音频一定会被立刻中止
+  htmlAudio = audio;
+  setGlobalAudio(audio);
+
   const fallbackToSynth = () => {
-    if (fellBack || currentStyle !== style) return;
-    fellBack = true;
-    startSynthLoop(style);
+    if (myToken !== musicToken || currentTrackId !== trackId) return;
+    if (!fallbackStyle || usingSynthFallback) return;
+    usingSynthFallback = true;
+    disposeAudioElement(audio);
+    if (htmlAudio === audio) htmlAudio = null;
+    if (getGlobalAudio() === audio) setGlobalAudio(null);
+    if (!pausedForBackground && (!autoPauseEnabled || !isPageHidden())) {
+      startSynthLoop(fallbackStyle);
+    }
   };
 
   audio.addEventListener('error', fallbackToSynth, { once: true });
-  audio
-    .play()
-    .then(() => {
-      if (currentStyle !== style) {
-        audio.pause();
-        return;
-      }
-      htmlAudio = audio;
-    })
-    .catch(fallbackToSynth);
+
+  if (pausedForBackground) return;
+
+  audio.play().catch(() => {
+    if (myToken !== musicToken || currentTrackId !== trackId || (autoPauseEnabled && isPageHidden())) return;
+    if (audio.error && fallbackStyle) fallbackToSynth();
+  });
+}
+
+/** 兼容旧调用：按 MusicStyle 播放内置背景音乐 */
+export function setMusicStyle(style: MusicStyle) {
+  if (style === 'off') {
+    playBgmTrack('off');
+    return;
+  }
+  playBgmTrack(`builtin:${style}`);
 }
 
 // =========================================================================

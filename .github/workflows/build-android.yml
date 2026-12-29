@@ -41,6 +41,22 @@ jobs:
           fi
           yes | "${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
 
+      - name: Compress built-in BGM MP3s for smaller APK
+        working-directory: dou-dizhu-lab/public/audio
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq ffmpeg
+          fi
+          echo "=== Before compression ==="
+          ls -lh *.mp3
+          for f in *.mp3; do
+            ffmpeg -y -loglevel error -i "$f" -codec:a libmp3lame -b:a 96k -ac 2 -ar 44100 -map_metadata -1 "${f}.tmp.mp3"
+            mv "${f}.tmp.mp3" "$f"
+          done
+          echo "=== After compression (96k MP3) ==="
+          ls -lh *.mp3
+
       - name: Install dependencies & build web bundle
         working-directory: dou-dizhu-lab
         run: |

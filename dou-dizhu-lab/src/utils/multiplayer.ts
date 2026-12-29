@@ -28,6 +28,7 @@ export type NetMessage =
       presetId: string | null;
       presetName: string;
       sessionScores?: number[];
+      sessionStreaks?: number[];
       seriesRoundIndex?: number;
       matchSettings?: MatchSettings;
     }

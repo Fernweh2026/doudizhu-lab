@@ -1,42 +1,68 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { decideAiBid, decideAiPlay } from './ai/aiPlayer';
+import { decideMasterAiPlayAsync } from './ai/ismcts';
+import { AppearanceModal } from './components/AppearanceModal';
 import { DebugMatrixDrawer } from './components/DebugMatrixDrawer';
 import { GameTable } from './components/GameTable';
+import { CardBackThemeProvider } from './components/PlayingCard';
 import { HomeZoneModal } from './components/HomeZoneModal';
 import { MultiplayerModal } from './components/MultiplayerModal';
 import { ReplayModal } from './components/ReplayModal';
 import { summarizeDeck } from './engine/deck';
 import {
+  DEFAULT_WIN_STREAK_CONFIG,
   applyBidAction,
   applyPassAction,
   applyPlayAction,
+  applyWinStreakToDeltas,
   buildMatchRecord,
   createSetupState,
   dealNewGame,
   finishDealingAnimation,
+  normalizeWinStreakConfig,
   reconstructReplayState,
   undoLastHumanTurn,
   updateRulesLive,
 } from './engine/gameEngine';
 import { CLASSIC_DECK, CLASSIC_RULES, LAB_PRESETS, LabPreset } from './engine/presets';
 import { Card, DeckConfig, GameState, MatchAction, MatchRecord, MatchSettings, RuleConfig, ScoreRoundRecord, SeriesLength, SimStats, ThemeId } from './engine/types';
+import {
+  AppearanceSettings,
+  BUILTIN_BGM_TRACKS,
+  DEFAULT_APPEARANCE,
+  SkinPreset,
+} from './types/appearance';
+import {
+  MediaAssetSummary,
+  deleteMediaAsset,
+  getMediaAssetUrl,
+  listMediaAssets,
+  mergeAppearance,
+  saveAppearance,
+  saveMediaAsset,
+  loadAppearance,
+  loadSkinPresets,
+  saveSkinPresets,
+} from './utils/appearanceStore';
 import { deleteMatchRecord, loadMatchRecords, saveMatchRecord } from './utils/matchStore';
 import { generateRoomCode, NetMessage, RoomGuest, RoomHost, SeatInfo } from './utils/multiplayer';
 import {
   MusicStyle,
+  playBgmTrack,
   playBidSound,
   playBombImpact,
   playCardSnap,
   playChime,
+  playOutcomeSfx,
   playPassSound,
   playSequenceSound,
-  setMusicStyle,
+  setAutoPauseInBackground,
+  setBgmVolume,
+  setSfxVolume,
   setSoundMuted,
 } from './utils/sound';
 
-const THEMES: ThemeId[] = ['emerald', 'indigo', 'charcoal'];
-const MUSIC_STYLES: MusicStyle[] = ['off', 'gothic', 'garden', 'happy'];
 const CUSTOM_PRESETS_KEY = 'ddz-lab-custom-presets-v1';
 const BUILTIN_OVERRIDES_KEY = 'ddz-lab-builtin-overrides-v1';
 const MATCH_SETTINGS_KEY = 'ddz-lab-settings-v1';
@@ -48,6 +74,8 @@ const DEFAULT_MATCH_SETTINGS: MatchSettings = {
   turnTimerSeconds: 0,
   baseScore: 10,
   multiplierCap: 128,
+  aiLevel: 'advanced',
+  winStreak: { ...DEFAULT_WIN_STREAK_CONFIG },
 };
 
 type BuiltinOverrides = Record<string, { deck: DeckConfig; rules: RuleConfig }>;
@@ -78,7 +106,12 @@ function loadMatchSettings(): MatchSettings {
   try {
     const raw = window.localStorage.getItem(MATCH_SETTINGS_KEY);
     if (!raw) return DEFAULT_MATCH_SETTINGS;
-    return { ...DEFAULT_MATCH_SETTINGS, ...JSON.parse(raw) };
+    const parsed = JSON.parse(raw);
+    return {
+      ...DEFAULT_MATCH_SETTINGS,
+      ...parsed,
+      winStreak: normalizeWinStreakConfig(parsed?.winStreak),
+    };
   } catch {
     return DEFAULT_MATCH_SETTINGS;
   }
@@ -88,6 +121,7 @@ interface StoredScores {
   totals: [number, number, number];
   wins: [number, number, number];
   bombs: [number, number, number];
+  streaks: [number, number, number];
   seriesRoundIndex: number;
   history: ScoreRoundRecord[];
 }
@@ -97,6 +131,7 @@ function emptyScores(): StoredScores {
     totals: [0, 0, 0],
     wins: [0, 0, 0],
     bombs: [0, 0, 0],
+    streaks: [0, 0, 0],
     seriesRoundIndex: 0,
     history: [],
   };
@@ -115,6 +150,7 @@ function loadStoredScores(): StoredScores {
       totals: toTri(parsed?.totals),
       wins: toTri(parsed?.wins),
       bombs: toTri(parsed?.bombs),
+      streaks: toTri(parsed?.streaks),
       seriesRoundIndex: Number(parsed?.seriesRoundIndex) || 0,
       history: Array.isArray(parsed?.history) ? parsed.history.slice(0, 200) : [],
     };
@@ -164,12 +200,37 @@ export const App: React.FC = () => {
   const [showHome, setShowHome] = useState(true);
   const [showSetup, setShowSetup] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [paused, setPaused] = useState(false);
   const [revealHands, setRevealHands] = useState(false);
-  const [theme, setTheme] = useState<ThemeId>('emerald');
+  const [appearance, setAppearance] = useState<AppearanceSettings>(loadAppearance);
+  const [skinPresets, setSkinPresets] = useState<SkinPreset[]>(loadSkinPresets);
+  const [appearanceModalOpen, setAppearanceModalOpen] = useState(false);
+  const autoPausedByAppearanceRef = React.useRef(false);
+  const [customBgAssets, setCustomBgAssets] = useState<MediaAssetSummary[]>([]);
+  const [customBgmAssets, setCustomBgmAssets] = useState<MediaAssetSummary[]>([]);
+  const [customAvatarAssets, setCustomAvatarAssets] = useState<MediaAssetSummary[]>([]);
+  const [victorySfxAsset, setVictorySfxAsset] = useState<MediaAssetSummary | null>(null);
+  const [defeatSfxAsset, setDefeatSfxAsset] = useState<MediaAssetSummary | null>(null);
+  const [bgPreviewUrl, setBgPreviewUrl] = useState<string | null>(null);
+  const [avatarPreviewUrl, setAvatarPreviewUrl] = useState<string | null>(null);
+  const [victorySfxUrl, setVictorySfxUrl] = useState<string | null>(null);
+  const [defeatSfxUrl, setDefeatSfxUrl] = useState<string | null>(null);
+
+  const theme = appearance.bg.theme;
+  const muted = appearance.audio.sfxMuted;
+  const musicStyle: MusicStyle =
+    appearance.audio.activeTrackId === 'builtin:gothic'
+      ? 'gothic'
+      : appearance.audio.activeTrackId === 'builtin:garden'
+      ? 'garden'
+      : appearance.audio.activeTrackId === 'builtin:happy'
+      ? 'happy'
+      : appearance.audio.activeTrackId.startsWith('custom:')
+      ? 'gothic'
+      : 'off';
+
   const [storedScores, setStoredScores] = useState<StoredScores>(loadStoredScores);
   const scoredKeysRef = React.useRef<Set<string>>(new Set());
-  const [musicStyle, setMusicStyleState] = useState<MusicStyle>('off');
-  const [muted, setMuted] = useState(false);
   const [simHistory, setSimHistory] = useState<SimStats[]>([]);
 
   // 历史记录与回放状态
@@ -186,6 +247,8 @@ export const App: React.FC = () => {
   const [replayPlaying, setReplayPlaying] = useState(false);
   const [replaySpeed, setReplaySpeed] = useState<0.5 | 1 | 2>(1);
   const [replayState, setReplayState] = useState<GameState | null>(null);
+  // 重打来源（仅历史回放「重打」衍生局有值；重打允许悔牌与开透视，且独立不计入定局总分）
+  const [rematchSource, setRematchSource] = useState<{ id: string; label: string } | null>(null);
   const savedSeedsRef = React.useRef<Set<string>>(new Set());
 
   // 4 位房间码联机（PeerJS）状态
@@ -209,13 +272,41 @@ export const App: React.FC = () => {
   multiModeRef.current = multiMode;
   const localSeatRef = React.useRef(localSeat);
   localSeatRef.current = localSeat;
+  const showHomeRef = React.useRef(showHome);
+  showHomeRef.current = showHome;
+  const showSetupRef = React.useRef(showSetup);
+  showSetupRef.current = showSetup;
+  const replayRecordRef = React.useRef(replayRecord);
+  replayRecordRef.current = replayRecord;
+
+  // 单机定局 / 自由实验切屏或切后台时自动暂停（冻结 AI 与倒计时，联机不暂停）
+  useEffect(() => {
+    const autoPauseIfPlaying = () => {
+      if (multiModeRef.current !== 'idle') return;
+      if (replayRecordRef.current) return;
+      if (showHomeRef.current || showSetupRef.current) return;
+      const ph = gameStateRef.current.phase;
+      if (ph === 'bidding' || ph === 'playing') {
+        setPaused(true);
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') autoPauseIfPlaying();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', autoPauseIfPlaying);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', autoPauseIfPlaying);
+    };
+  }, []);
 
   // 统一执行一条网络同步动作
   const applyRemoteAction = useCallback((action: MatchAction) => {
     setGameState((prev) => {
       if (action.kind === 'bid') {
         playBidSound(action.accept);
-        return applyBidAction(prev, action.playerId, action.accept);
+        return applyBidAction(prev, action.playerId, action.accept, { withDealingAnim: true });
       }
       if (action.kind === 'play') {
         const idSet = new Set(action.cardIds);
@@ -328,11 +419,21 @@ export const App: React.FC = () => {
             setMultiSeats(msg.seats);
             setDeckConfig(msg.deckConfig);
             setRuleConfig(msg.ruleConfig);
-            if (msg.matchSettings) setMatchSettings(msg.matchSettings);
+            if (msg.matchSettings) {
+              setMatchSettings({
+                ...msg.matchSettings,
+                winStreak: normalizeWinStreakConfig(msg.matchSettings.winStreak),
+              });
+            }
           } else if (msg.type === 'START_GAME') {
             setDeckConfig(msg.deckConfig);
             setRuleConfig(msg.ruleConfig);
-            if (msg.matchSettings) setMatchSettings(msg.matchSettings);
+            if (msg.matchSettings) {
+              setMatchSettings({
+                ...msg.matchSettings,
+                winStreak: normalizeWinStreakConfig(msg.matchSettings.winStreak),
+              });
+            }
             setMultiSeats(msg.seats);
             setMultiModalOpen(false);
             setShowHome(false);
@@ -343,6 +444,10 @@ export const App: React.FC = () => {
               setStoredScores((prev) => ({
                 ...prev,
                 totals: [msg.sessionScores![0], msg.sessionScores![1], msg.sessionScores![2]],
+                streaks:
+                  Array.isArray(msg.sessionStreaks) && msg.sessionStreaks.length === 3
+                    ? [msg.sessionStreaks[0], msg.sessionStreaks[1], msg.sessionStreaks[2]]
+                    : prev.streaks,
                 seriesRoundIndex: msg.seriesRoundIndex ?? prev.seriesRoundIndex,
               }));
             }
@@ -364,7 +469,10 @@ export const App: React.FC = () => {
             }));
             setGameState(dealt);
           } else if (msg.type === 'SETTINGS_UPDATE') {
-            setMatchSettings(msg.matchSettings);
+            setMatchSettings({
+              ...msg.matchSettings,
+              winStreak: normalizeWinStreakConfig(msg.matchSettings.winStreak),
+            });
             setGameState((prev) => ({
               ...prev,
               baseScore: msg.matchSettings.baseScore,
@@ -420,17 +528,29 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (replayRecord) return;
     if (gameState.phase !== 'finished' || gameState.winnerId === null) return;
-    const key = `${gameState.dealSeed}-${gameState.playCount}-${gameState.winnerId}`;
+    const key = `${rematchSource ? `rm-${rematchSource.id}-` : ''}${gameState.dealSeed}-${gameState.playCount}-${gameState.winnerId}`;
     if (!savedSeedsRef.current.has(key)) {
       savedSeedsRef.current.add(key);
-      const rec = buildMatchRecord(gameState);
+      const rec = buildMatchRecord(gameState, {
+        rematchOfId: rematchSource?.id,
+        rematchOfLabel: rematchSource?.label,
+      });
       saveMatchRecord(rec).then(() => refreshMatchList());
     }
-    if (matchSettings.mode === 'series' && gameState.lastScoreDeltas && !scoredKeysRef.current.has(key)) {
+    if (!rematchSource && matchSettings.mode === 'series' && gameState.lastScoreDeltas && !scoredKeysRef.current.has(key)) {
       scoredKeysRef.current.add(key);
-      const deltas = gameState.lastScoreDeltas;
+      const baseDeltas = gameState.lastScoreDeltas;
       const bombCounts = gameState.players.map((p) => p.bombsUsed);
       setStoredScores((prev) => {
+        const settled = applyWinStreakToDeltas(
+          baseDeltas,
+          gameState.baseScore,
+          gameState.multiplier,
+          gameState.multiplierCap,
+          prev.streaks,
+          matchSettings.winStreak
+        );
+        const deltas = settled.deltas;
         const nextTotals: [number, number, number] = [
           prev.totals[0] + (deltas[0] ?? 0),
           prev.totals[1] + (deltas[1] ?? 0),
@@ -457,6 +577,9 @@ export const App: React.FC = () => {
           winnerId: gameState.winnerId!,
           bombCounts,
           deltas: deltas.slice(),
+          streakBonuses: settled.streakBonuses.slice(),
+          streakMultipliers: settled.streakMultipliers.slice(),
+          roundKey: key,
           names: gameState.players.map((p) => p.name.replace(/^.*?·\s*/, '')),
           totalsAfter: nextTotals.slice(),
         };
@@ -464,12 +587,13 @@ export const App: React.FC = () => {
           totals: nextTotals,
           wins: nextWins,
           bombs: nextBombs,
+          streaks: settled.nextStreaks,
           seriesRoundIndex: prev.seriesRoundIndex + 1,
           history: [entry, ...prev.history].slice(0, 200),
         };
       });
     }
-  }, [gameState, matchSettings.mode, replayRecord, refreshMatchList]);
+  }, [gameState, matchSettings.mode, matchSettings.winStreak, replayRecord, rematchSource, refreshMatchList]);
 
   useEffect(() => {
     try {
@@ -504,14 +628,18 @@ export const App: React.FC = () => {
 
   const handleChangeMatchSettings = useCallback((next: MatchSettings) => {
     if (multiModeRef.current === 'guest') return;
-    setMatchSettings(next);
+    const normalized: MatchSettings = {
+      ...next,
+      winStreak: normalizeWinStreakConfig(next.winStreak),
+    };
+    setMatchSettings(normalized);
     setGameState((prev) => ({
       ...prev,
-      baseScore: next.baseScore,
-      multiplierCap: next.multiplierCap,
+      baseScore: normalized.baseScore,
+      multiplierCap: normalized.multiplierCap,
     }));
     if (multiModeRef.current === 'host') {
-      hostRef.current?.broadcast({ type: 'SETTINGS_UPDATE', matchSettings: next });
+      hostRef.current?.broadcast({ type: 'SETTINGS_UPDATE', matchSettings: normalized });
     }
   }, []);
 
@@ -539,7 +667,44 @@ export const App: React.FC = () => {
     setReplayPlaying(false);
     setReplayRecord(null);
     setReplayState(null);
-  }, []);
+    if (!rematchSource) setRevealHands(false);
+  }, [rematchSource]);
+
+  const handleStartRematch = useCallback(
+    (record: MatchRecord) => {
+      if (multiModeRef.current !== 'idle') return;
+      setReplayPlaying(false);
+      setReplayRecord(null);
+      setReplayState(null);
+      setReplayModalOpen(false);
+      setShowHome(false);
+      setShowSetup(false);
+      setDrawerOpen(false);
+      setPaused(false);
+      setRevealHands(false); // 重打允许随时点「明牌」开启透视，默认先保持关闭
+      const rootId = record.rematchOfId ?? record.id;
+      const rootLabel = record.rematchOfLabel ?? record.presetName;
+      setRematchSource({ id: rootId, label: rootLabel });
+      setDeckConfig({
+        ...record.deckConfig,
+        extraFaceNames: [...record.deckConfig.extraFaceNames],
+        jokerOrder: [...record.deckConfig.jokerOrder],
+      });
+      setRuleConfig({ ...record.initialRuleConfig });
+      setActivePresetId(record.presetId);
+      const dealt = dealNewGame(
+        record.deckConfig,
+        record.initialRuleConfig,
+        record.dealSeed,
+        false,
+        false,
+        { id: record.presetId, name: record.presetName },
+        { baseScore: matchSettings.baseScore, multiplierCap: matchSettings.multiplierCap }
+      );
+      setGameState(dealt);
+    },
+    [matchSettings.baseScore, matchSettings.multiplierCap]
+  );
 
   // 自动播放定时器
   useEffect(() => {
@@ -555,21 +720,124 @@ export const App: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [replayRecord, replayPlaying, replayStep, replaySpeed, seekReplay]);
 
-  useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme);
-  }, [theme]);
+  const refreshMediaAssets = useCallback(async () => {
+    const all = await listMediaAssets();
+    setCustomBgAssets(all.filter((a) => a.kind === 'bg'));
+    setCustomBgmAssets(all.filter((a) => a.kind === 'bgm'));
+    setCustomAvatarAssets(all.filter((a) => a.kind === 'avatar'));
+    setVictorySfxAsset(all.find((a) => a.kind === 'victory-sfx') ?? null);
+    setDefeatSfxAsset(all.find((a) => a.kind === 'defeat-sfx') ?? null);
+  }, []);
 
   useEffect(() => {
-    setSoundMuted(muted);
-  }, [muted]);
+    refreshMediaAssets();
+  }, [refreshMediaAssets]);
+
+  useEffect(() => {
+    saveAppearance(appearance);
+    document.documentElement.setAttribute('data-theme', appearance.bg.theme);
+    document.documentElement.setAttribute('data-table-style', appearance.bg.tableStyle);
+    document.documentElement.style.setProperty('--table-ring-opacity', String(appearance.bg.ringOpacity));
+    setBgmVolume(appearance.audio.bgmVolume);
+    setSfxVolume(appearance.audio.sfxVolume);
+    setSoundMuted(appearance.audio.sfxMuted);
+    setAutoPauseInBackground(appearance.audio.autoPauseInBackground);
+  }, [appearance]);
+
+  useEffect(() => {
+    saveSkinPresets(skinPresets);
+  }, [skinPresets]);
+
+  // 同步昵称到联机默认名
+  useEffect(() => {
+    const nick = appearance.profile.nickname.trim();
+    if (nick && nick !== '你') setPlayerName(nick);
+  }, [appearance.profile.nickname]);
+
+  // 解析自定义背景 / 头像 / 结算音效 URL
+  useEffect(() => {
+    let alive = true;
+    getMediaAssetUrl(appearance.bg.customBgImageId).then((url) => {
+      if (alive) setBgPreviewUrl(url);
+    });
+    return () => { alive = false; };
+  }, [appearance.bg.customBgImageId]);
+
+  useEffect(() => {
+    let alive = true;
+    getMediaAssetUrl(appearance.profile.customAvatarImageId).then((url) => {
+      if (alive) setAvatarPreviewUrl(url);
+    });
+    return () => { alive = false; };
+  }, [appearance.profile.customAvatarImageId]);
+
+  useEffect(() => {
+    let alive = true;
+    getMediaAssetUrl(appearance.audio.victorySfxId).then((url) => {
+      if (alive) setVictorySfxUrl(url);
+    });
+    return () => { alive = false; };
+  }, [appearance.audio.victorySfxId]);
+
+  useEffect(() => {
+    let alive = true;
+    getMediaAssetUrl(appearance.audio.defeatSfxId).then((url) => {
+      if (alive) setDefeatSfxUrl(url);
+    });
+    return () => { alive = false; };
+  }, [appearance.audio.defeatSfxId]);
+
+  // 监听 activeTrackId 切换背景音乐（内置或 IndexedDB 自定义 MP3）
+  useEffect(() => {
+    let alive = true;
+    const tid = appearance.audio.activeTrackId;
+    if (tid.startsWith('custom:')) {
+      const assetId = tid.slice('custom:'.length);
+      getMediaAssetUrl(assetId).then((url) => {
+        if (!alive) return;
+        playBgmTrack(tid, url);
+      });
+    } else {
+      playBgmTrack(tid);
+    }
+    return () => { alive = false; };
+  }, [appearance.audio.activeTrackId]);
+
+  const activeTrackLabel = React.useMemo(() => {
+    const tid = appearance.audio.activeTrackId;
+    if (tid === 'off') return '无配乐';
+    const builtin = BUILTIN_BGM_TRACKS.find((t) => t.id === tid);
+    if (builtin) return builtin.label;
+    if (tid.startsWith('custom:')) {
+      const assetId = tid.slice('custom:'.length);
+      const found = customBgmAssets.find((a) => a.id === assetId);
+      return found ? found.name.replace(/\.[^.]+$/, '').slice(0, 10) : '本地音乐';
+    }
+    return '无配乐';
+  }, [appearance.audio.activeTrackId, customBgmAssets]);
 
   const handleCycleMusic = useCallback(() => {
-    setMusicStyleState((prev) => {
-      const next = MUSIC_STYLES[(MUSIC_STYLES.indexOf(prev) + 1) % MUSIC_STYLES.length];
-      setMusicStyle(next);
-      return next;
+    setAppearance((prev) => {
+      const validIds = prev.audio.playlistIds.filter(
+        (id) =>
+          BUILTIN_BGM_TRACKS.some((t) => t.id === id) ||
+          customBgmAssets.some((a) => `custom:${a.id}` === id)
+      );
+      if (validIds.length === 0) {
+        return { ...prev, audio: { ...prev.audio, activeTrackId: 'off' } };
+      }
+      const cur = prev.audio.activeTrackId;
+      let nextId: string;
+      if (prev.audio.playlistOrder === 'shuffle' && validIds.length > 1) {
+        const pool = validIds.filter((id) => id !== cur);
+        nextId = pool[Math.floor(Math.random() * pool.length)];
+      } else {
+        const ring = ['off', ...validIds];
+        nextId = ring[(ring.indexOf(cur) + 1) % ring.length];
+      }
+      return { ...prev, audio: { ...prev.audio, activeTrackId: nextId } };
     });
-  }, []);
+  }, [customBgmAssets]);
 
   useEffect(() => {
     try {
@@ -706,9 +974,12 @@ export const App: React.FC = () => {
   const startDealWithScores = useCallback(
     (scoresSnapshot: StoredScores, settingsSnapshot: MatchSettings) => {
       handleExitReplay();
+      setRematchSource(null);
+      setRevealHands(false);
       setShowHome(false);
       setShowSetup(false);
       setDrawerOpen(false);
+      setPaused(false);
       setMultiModalOpen(false);
       const found = [...effectiveBuiltinPresets, ...customPresets].find((p) => p.id === activePresetId);
       const name = found?.name ?? '未命名搭配';
@@ -740,6 +1011,7 @@ export const App: React.FC = () => {
           presetId: activePresetId,
           presetName: name,
           sessionScores: scoresSnapshot.totals.slice(),
+          sessionStreaks: scoresSnapshot.streaks.slice(),
           seriesRoundIndex: scoresSnapshot.seriesRoundIndex,
           matchSettings: settingsSnapshot,
         });
@@ -843,9 +1115,9 @@ export const App: React.FC = () => {
     }
   }, [applyRemoteAction]);
 
-  // 自动驱动 AI 叫地主 / 出牌节奏（回放模式下暂停；联机客机端不驱动 AI，全部由房主权威广播）
+  // 自动驱动 AI 叫地主 / 出牌节奏（回放/暂停时冻结；联机客机端不驱动 AI，全部由房主权威广播）
   useEffect(() => {
-    if (replayRecord) return;
+    if (replayRecord || paused) return;
     if (multiMode === 'guest') return;
 
     if (gameState.phase === 'bidding') {
@@ -860,17 +1132,26 @@ export const App: React.FC = () => {
         if (multiModeRef.current === 'host') {
           hostRef.current?.broadcast({ type: 'ACTION', action });
         }
-      }, 650);
+      }, 1050);
       return () => window.clearTimeout(timer);
     }
 
     if (gameState.phase === 'playing') {
       const turn = gameState.currentTurn;
       if (gameState.players[turn]?.isHuman) return;
-      const timer = window.setTimeout(() => {
-        const prev = gameStateRef.current;
-        if (prev.phase !== 'playing' || prev.currentTurn !== turn) return;
-        const decision = decideAiPlay(prev, turn);
+      // 刚翻完底牌 + 飞入地主手牌，留足舒展的观赏时间
+      const playDelay = gameState.playCount === 0 ? 2900 : 1300;
+      const useMaster = (matchSettings.aiLevel ?? 'advanced') === 'master';
+
+      let cancelled = false;
+      let timer: number | undefined;
+
+      const dispatchDecision = (
+        decision: { action: 'play'; cards: Card[]; reason: string } | { action: 'pass'; reason: string }
+      ) => {
+        if (cancelled) return;
+        const latest = gameStateRef.current;
+        if (latest.phase !== 'playing' || latest.currentTurn !== turn) return;
         const action: MatchAction =
           decision.action === 'play'
             ? { kind: 'play', playerId: turn, cardIds: decision.cards.map((c) => c.id), reason: decision.reason }
@@ -879,12 +1160,39 @@ export const App: React.FC = () => {
         if (multiModeRef.current === 'host') {
           hostRef.current?.broadcast({ type: 'ACTION', action });
         }
-      }, 780);
-      return () => window.clearTimeout(timer);
+      };
+
+      if (useMaster) {
+        const startAt = Date.now();
+        decideMasterAiPlayAsync(
+          gameStateRef.current,
+          turn,
+          () => cancelled,
+          { scoreMode: matchSettings.mode === 'series' }
+        ).then((decision) => {
+          if (cancelled || !decision) return;
+          const remain = Math.max(0, playDelay - (Date.now() - startAt));
+          timer = window.setTimeout(() => dispatchDecision(decision), remain);
+        });
+      } else {
+        timer = window.setTimeout(() => {
+          const prev = gameStateRef.current;
+          if (prev.phase !== 'playing' || prev.currentTurn !== turn) return;
+          dispatchDecision(decideAiPlay(prev, turn));
+        }, playDelay);
+      }
+
+      return () => {
+        cancelled = true;
+        if (timer !== undefined) window.clearTimeout(timer);
+      };
     }
   }, [
     replayRecord,
+    paused,
     multiMode,
+    matchSettings.aiLevel,
+    matchSettings.mode,
     applyRemoteAction,
     gameState.phase,
     gameState.biddingTurn,
@@ -893,10 +1201,39 @@ export const App: React.FC = () => {
     gameState.bidResponses,
   ]);
 
+  const handleOpenAppearance = useCallback(() => {
+    const phase = gameStateRef.current.phase;
+    const canAutoPause =
+      appearance.audio.autoPauseOnAppearance &&
+      multiModeRef.current === 'idle' &&
+      !replayRecordRef.current &&
+      !showHomeRef.current &&
+      !showSetupRef.current &&
+      (phase === 'bidding' || phase === 'playing') &&
+      !paused;
+    if (canAutoPause) {
+      autoPausedByAppearanceRef.current = true;
+      setPaused(true);
+    }
+    setAppearanceModalOpen(true);
+  }, [appearance.audio.autoPauseOnAppearance, paused]);
+
+  const handleCloseAppearance = useCallback(() => {
+    setAppearanceModalOpen(false);
+    if (autoPausedByAppearanceRef.current) {
+      autoPausedByAppearanceRef.current = false;
+      setPaused(false);
+    }
+  }, []);
+
   // 注册安卓系统返回键钩子：优先关闭弹窗/抽屉/实验台，避免直接误退 App
   useEffect(() => {
     const win = window as unknown as { __handleAndroidBack?: () => boolean };
     win.__handleAndroidBack = () => {
+      if (appearanceModalOpen) {
+        handleCloseAppearance();
+        return true;
+      }
       if (multiModalOpen) {
         setMultiModalOpen(false);
         return true;
@@ -921,9 +1258,15 @@ export const App: React.FC = () => {
     return () => {
       delete win.__handleAndroidBack;
     };
-  }, [multiModalOpen, replayModalOpen, drawerOpen, showSetup]);
+  }, [appearanceModalOpen, multiModalOpen, replayModalOpen, drawerOpen, showSetup]);
 
   const displayState = replayState ?? gameState;
+  const canReveal = multiMode === 'idle' && (Boolean(replayRecord) || Boolean(rematchSource));
+  const canUndo =
+    multiMode === 'idle' &&
+    !replayRecord &&
+    (matchSettings.mode === 'free' || Boolean(rematchSource));
+  const effectiveRevealHands = canReveal ? revealHands : false;
   const replayRuleChangeSteps = replayRecord
     ? replayRecord.actions
         .map((a, idx) => (a.kind === 'rule' ? idx + 1 : -1))
@@ -931,18 +1274,45 @@ export const App: React.FC = () => {
     : [];
 
   return (
+    <CardBackThemeProvider value={{ theme, tableStyle: appearance.bg.tableStyle, deckSkinId: appearance.card.deckSkinId }}>
     <div style={{ width: '100%', height: '100%', position: 'relative' }}>
       <GameTable
         state={displayState}
         theme={theme}
         musicStyle={musicStyle}
+        activeTrackLabel={activeTrackLabel}
         muted={muted}
-        revealHands={revealHands}
+        revealHands={effectiveRevealHands}
+        bgImageUrl={bgPreviewUrl}
+        bgDim={appearance.bg.customBgDim}
+        bgBlur={appearance.bg.customBgBlur}
+        tableStyle={appearance.bg.tableStyle}
+        tableMotion={appearance.bg.tableMotion}
+        profileNickname={appearance.profile.nickname}
+        avatarPresetId={appearance.profile.avatarPresetId}
+        avatarImageUrl={avatarPreviewUrl}
+        avatarFrameId={appearance.profile.avatarFrameId}
+        bubbleSkinId={appearance.profile.bubbleSkinId}
+        streakBadgeStyle={appearance.profile.streakBadgeStyle}
+        streakBadgeScale={appearance.profile.streakBadgeScale}
+        streakBadgePos={appearance.profile.streakBadgePos}
+        streakGlowOpacity={appearance.profile.streakGlowOpacity}
+        bombDealHintEnabled={appearance.card.bombDealHintEnabled}
+        bombSelectFireEnabled={appearance.card.bombSelectFireEnabled}
+        bombImpactFxId={appearance.card.bombImpactFxId}
+        victorySfxUrl={victorySfxUrl}
+        defeatSfxUrl={defeatSfxUrl}
+        canReveal={canReveal}
+        canUndo={canUndo}
+        isRematch={Boolean(rematchSource)}
+        rematchLabel={rematchSource?.label}
         localSeat={localSeat}
         multiplayerRoomCode={roomCode}
         isMultiplayer={multiMode !== 'idle'}
         isGuest={multiMode === 'guest'}
         isNativeApp={isNativeApp}
+        paused={paused}
+        onTogglePause={() => setPaused((p) => !p)}
         matchSettings={matchSettings}
         seriesRoundIndex={storedScores.seriesRoundIndex}
         seriesComplete={
@@ -953,6 +1323,7 @@ export const App: React.FC = () => {
         sessionScores={storedScores.totals}
         sessionWins={storedScores.wins}
         sessionBombs={storedScores.bombs}
+        sessionStreaks={storedScores.streaks}
         scoreHistory={storedScores.history}
         onTrackerOpenRef={trackerOpenSetterRef}
         onResetScores={handleResetScores}
@@ -960,6 +1331,23 @@ export const App: React.FC = () => {
         onReturnToHome={() => {
           setDrawerOpen(false);
           setShowSetup(false);
+          setShowHome(true);
+        }}
+        onAbortGame={() => {
+          setPaused(false);
+          if (gameState.recordedActions.length > 0 || gameState.playCount > 0) {
+            const pausedRec = buildMatchRecord(gameState, {
+              paused: true,
+              rematchOfId: rematchSource?.id,
+              rematchOfLabel: rematchSource?.label,
+            });
+            saveMatchRecord(pausedRec).then(() => refreshMatchList());
+          }
+          setRematchSource(null);
+          setRevealHands(false);
+          setDrawerOpen(false);
+          setShowSetup(false);
+          setGameState(createSetupState(deckConfig, ruleConfig));
           setShowHome(true);
         }}
         replayControl={
@@ -982,14 +1370,26 @@ export const App: React.FC = () => {
                   setReplayPlaying((p) => !p);
                 },
                 onCycleSpeed: () => setReplaySpeed((sp) => (sp === 1 ? 2 : sp === 2 ? 0.5 : 1)),
+                onRematch: multiMode === 'idle' ? () => handleStartRematch(replayRecord) : undefined,
                 onExit: handleExitReplay,
               }
             : null
         }
-        onCycleTheme={() => setTheme((t) => THEMES[(THEMES.indexOf(t) + 1) % THEMES.length])}
+        onCycleTheme={() => {
+          const order: ThemeId[] = ['emerald', 'indigo', 'plum', 'amber', 'cinnabar'];
+          setAppearance((p) => {
+            const idx = order.indexOf(p.bg.theme);
+            const nextTheme = order[(idx + 1) % order.length];
+            return { ...p, bg: { ...p.bg, tableStyle: 'felt', theme: nextTheme } };
+          });
+        }}
+        onOpenAppearance={handleOpenAppearance}
         onCycleMusic={handleCycleMusic}
-        onToggleMute={() => setMuted((m) => !m)}
-        onToggleReveal={() => setRevealHands((r) => !r)}
+        onToggleMute={() => setAppearance((p) => ({ ...p, audio: { ...p.audio, sfxMuted: !p.audio.sfxMuted } }))}
+        onToggleReveal={() => {
+          if (!canReveal) return;
+          setRevealHands((r) => !r);
+        }}
         onOpenDrawer={() => setDrawerOpen(true)}
         onOpenReplayList={() => {
           refreshMatchList();
@@ -998,7 +1398,10 @@ export const App: React.FC = () => {
         onOpenMultiplayer={() => setMultiModalOpen(true)}
         onOpenSetup={() => setShowSetup(true)}
         onRedeal={handleStartGame}
-        onUndo={() => setGameState((prev) => undoLastHumanTurn(prev))}
+        onUndo={() => {
+          if (!canUndo) return;
+          setGameState((prev) => undoLastHumanTurn(prev));
+        }}
         onFinishDealing={handleFinishDealing}
         onBid={handleBid}
         onPlay={handlePlay}
@@ -1009,7 +1412,13 @@ export const App: React.FC = () => {
         <HomeZoneModal
           theme={theme}
           defaultSeriesLength={matchSettings.seriesLength}
-          onCycleTheme={() => setTheme((t) => THEMES[(THEMES.indexOf(t) + 1) % THEMES.length])}
+          isNativeApp={isNativeApp}
+          bgImageUrl={bgPreviewUrl}
+          bgDim={appearance.bg.customBgDim}
+          bgBlur={appearance.bg.customBgBlur}
+          tableStyle={appearance.bg.tableStyle}
+          tableMotion={appearance.bg.tableMotion}
+          onOpenAppearance={handleOpenAppearance}
           onSelectSoloSeries={handleSelectSoloSeries}
           onSelectFreeLab={handleSelectFreeLab}
           onSelectMultiplayer={() => {
@@ -1032,7 +1441,7 @@ export const App: React.FC = () => {
           deckConfig={deckConfig}
           ruleConfig={ruleConfig}
           gameState={gameState}
-          revealHands={revealHands}
+          revealHands={effectiveRevealHands}
           simHistory={simHistory}
           builtinPresets={effectiveBuiltinPresets}
           overriddenBuiltinIds={overriddenBuiltinIds}
@@ -1042,6 +1451,7 @@ export const App: React.FC = () => {
           sessionScores={storedScores.totals}
           sessionWins={storedScores.wins}
           sessionBombs={storedScores.bombs}
+          sessionStreaks={storedScores.streaks}
           seriesRoundIndex={storedScores.seriesRoundIndex}
           canReturnToGame={gameState.phase !== 'setup'}
           rulesReadOnly={multiMode === 'guest'}
@@ -1071,7 +1481,7 @@ export const App: React.FC = () => {
           deckConfig={replayRecord ? replayRecord.deckConfig : deckConfig}
           ruleConfig={replayState ? replayState.ruleConfig : ruleConfig}
           gameState={displayState}
-          revealHands={revealHands}
+          revealHands={effectiveRevealHands}
           simHistory={simHistory}
           builtinPresets={effectiveBuiltinPresets}
           overriddenBuiltinIds={overriddenBuiltinIds}
@@ -1081,8 +1491,10 @@ export const App: React.FC = () => {
           sessionScores={storedScores.totals}
           sessionWins={storedScores.wins}
           sessionBombs={storedScores.bombs}
+          sessionStreaks={storedScores.streaks}
           seriesRoundIndex={storedScores.seriesRoundIndex}
           rulesReadOnly={multiMode === 'guest'}
+          isMultiplayer={multiMode !== 'idle'}
           onChangeDeck={handleChangeDeck}
           onChangeRules={handleChangeRules}
           onChangeMatchSettings={handleChangeMatchSettings}
@@ -1111,17 +1523,132 @@ export const App: React.FC = () => {
           loading={matchLoading}
           canSaveCurrent={!replayRecord && gameState.phase !== 'setup' && gameState.phase !== 'dealing' && gameState.playCount > 0}
           onSaveCurrent={async () => {
-            const rec = buildMatchRecord(gameState);
+            const rec = buildMatchRecord(gameState, {
+              rematchOfId: rematchSource?.id,
+              rematchOfLabel: rematchSource?.label,
+            });
             await saveMatchRecord(rec);
             await refreshMatchList();
           }}
           onRefresh={refreshMatchList}
           onSelectReplay={handleEnterReplay}
+          onRematch={handleStartRematch}
           onDelete={async (id) => {
             await deleteMatchRecord(id);
             await refreshMatchList();
           }}
           onClose={() => setReplayModalOpen(false)}
+        />
+      )}
+
+      {appearanceModalOpen && (
+        <AppearanceModal
+          settings={appearance}
+          skinPresets={skinPresets}
+          customBgAssets={customBgAssets}
+          customBgmAssets={customBgmAssets}
+          customAvatarAssets={customAvatarAssets}
+          victorySfxAsset={victorySfxAsset}
+          defeatSfxAsset={defeatSfxAsset}
+          bgPreviewUrl={bgPreviewUrl}
+          avatarPreviewUrl={avatarPreviewUrl}
+          onChange={setAppearance}
+          onUploadBg={async (file) => {
+            const meta = await saveMediaAsset('bg', file);
+            await refreshMediaAssets();
+            setAppearance((p) => ({ ...p, bg: { ...p.bg, customBgImageId: meta.id } }));
+          }}
+          onClearBg={async () => {
+            const id = appearance.bg.customBgImageId;
+            setAppearance((p) => ({ ...p, bg: { ...p.bg, customBgImageId: null } }));
+            if (id) await deleteMediaAsset(id);
+            await refreshMediaAssets();
+          }}
+          onUploadBgm={async (file) => {
+            const meta = await saveMediaAsset('bgm', file);
+            await refreshMediaAssets();
+            const trackId = `custom:${meta.id}`;
+            setAppearance((p) => ({
+              ...p,
+              audio: {
+                ...p.audio,
+                activeTrackId: trackId,
+                playlistIds: p.audio.playlistIds.includes(trackId)
+                  ? p.audio.playlistIds
+                  : [...p.audio.playlistIds, trackId],
+              },
+            }));
+          }}
+          onDeleteBgm={async (assetId) => {
+            const trackId = `custom:${assetId}`;
+            setAppearance((p) => ({
+              ...p,
+              audio: {
+                ...p.audio,
+                activeTrackId: p.audio.activeTrackId === trackId ? 'off' : p.audio.activeTrackId,
+                playlistIds: p.audio.playlistIds.filter((id) => id !== trackId),
+              },
+            }));
+            await deleteMediaAsset(assetId);
+            await refreshMediaAssets();
+          }}
+          onUploadAvatar={async (file) => {
+            const meta = await saveMediaAsset('avatar', file);
+            await refreshMediaAssets();
+            setAppearance((p) => ({ ...p, profile: { ...p.profile, customAvatarImageId: meta.id } }));
+          }}
+          onClearAvatar={async () => {
+            const id = appearance.profile.customAvatarImageId;
+            setAppearance((p) => ({ ...p, profile: { ...p.profile, customAvatarImageId: null } }));
+            if (id) await deleteMediaAsset(id);
+            await refreshMediaAssets();
+          }}
+          onUploadOutcomeSfx={async (kind, file) => {
+            const meta = await saveMediaAsset(kind, file);
+            await refreshMediaAssets();
+            setAppearance((p) => ({
+              ...p,
+              audio: {
+                ...p.audio,
+                ...(kind === 'victory-sfx' ? { victorySfxId: meta.id } : { defeatSfxId: meta.id }),
+              },
+            }));
+          }}
+          onClearOutcomeSfx={async (kind) => {
+            const id = kind === 'victory-sfx' ? appearance.audio.victorySfxId : appearance.audio.defeatSfxId;
+            setAppearance((p) => ({
+              ...p,
+              audio: {
+                ...p.audio,
+                ...(kind === 'victory-sfx' ? { victorySfxId: null } : { defeatSfxId: null }),
+              },
+            }));
+            if (id) await deleteMediaAsset(id);
+            await refreshMediaAssets();
+          }}
+          onPreviewOutcomeSfx={async (kind) => {
+            const url = kind === 'victory-sfx' ? victorySfxUrl : defeatSfxUrl;
+            playOutcomeSfx(url);
+          }}
+          onSaveSkinPreset={(name) => {
+            const preset: SkinPreset = {
+              id: `skin-${Date.now()}`,
+              name,
+              createdAt: new Date().toISOString(),
+              settings: mergeAppearance(appearance),
+            };
+            setSkinPresets((prev) => [...prev, preset]);
+          }}
+          onApplySkinPreset={(preset) => {
+            setAppearance(mergeAppearance(preset.settings));
+          }}
+          onDeleteSkinPreset={(id) => {
+            setSkinPresets((prev) => prev.filter((p) => p.id !== id));
+          }}
+          onResetDefaults={() => {
+            setAppearance(mergeAppearance(DEFAULT_APPEARANCE));
+          }}
+          onClose={handleCloseAppearance}
         />
       )}
 
@@ -1144,6 +1671,7 @@ export const App: React.FC = () => {
         />
       )}
     </div>
+    </CardBackThemeProvider>
   );
 };
 

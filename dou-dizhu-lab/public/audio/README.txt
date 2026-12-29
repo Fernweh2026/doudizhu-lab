@@ -1,7 +1,7 @@
-可以把自己喜欢的免版权或本地 MP3 音乐放进这个目录，系统会优先播放它们；
-若没有放文件，则会自动使用内置的 Web Audio API 编曲循环背景音乐。
+当前内置 3 首背景音乐均来自 Pixabay Music（免版权 / 可免费商用与打包分发）：
 
-支持的文件名：
-- bgm-gothic.mp3   （哥特八音盒 · 类第五人格风格）
-- bgm-garden.mp3   （俏皮花园 · 类植物大战僵尸风格）
-- bgm-happy.mp3    （欢乐牌桌 · 类欢乐斗地主风格）
+- bgm-gothic.mp3   （鼓韵对弈 · 9jackjack8 - japanese-tribal-343309）
+- bgm-garden.mp3   （新春雅乐 · viacheslavstarostin - chinese-lunar-new-year-465871）
+- bgm-happy.mp3    （京韵欢牌 · djartmusic - walking-through-beijing-311055）
+
+若删除音频文件，系统会自动回退到内置 Web Audio API 合成背景音乐。

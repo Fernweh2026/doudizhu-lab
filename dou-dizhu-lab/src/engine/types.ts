@@ -4,6 +4,20 @@ export type GameZoneMode = 'free' | 'series';
 export type SeriesLength = 6 | 12 | 18 | 24;
 export type TurnTimerSeconds = 0 | 15 | 20 | 30 | 45;
 export type MultiplierCap = 32 | 64 | 128 | 256 | 0; // 0 = 无封顶
+export type AiLevel = 'advanced' | 'master';
+export type WinStreakMultiplierOption = 1.5 | 2 | 3;
+
+export interface WinStreakConfig {
+  enabled: boolean;
+  /** 一档达标连胜数（达成后下一局赢球生效） */
+  tier1Threshold: 2 | 3 | 4;
+  /** 一档连胜倍率 */
+  tier1Multiplier: WinStreakMultiplierOption;
+  /** 二档达标连胜数（必须大于一档） */
+  tier2Threshold: 3 | 4 | 5 | 6 | 7;
+  /** 二档再乘倍率（总倍率 = tier1 × tier2，之后封顶） */
+  tier2Multiplier: WinStreakMultiplierOption;
+}
 
 export interface MatchSettings {
   mode: GameZoneMode;
@@ -11,11 +25,18 @@ export interface MatchSettings {
   turnTimerSeconds: TurnTimerSeconds;
   baseScore: 1 | 5 | 10 | 20 | 50;
   multiplierCap: MultiplierCap;
+  aiLevel: AiLevel;
+  winStreak?: WinStreakConfig;
 }
 
 export type JokerKind = 'small' | 'big' | 'color';
 
-export type ThemeId = 'emerald' | 'indigo' | 'charcoal';
+export type ThemeId =
+  | 'emerald'
+  | 'indigo'
+  | 'plum'
+  | 'amber'
+  | 'cinnabar';
 
 export type ExtraFacePosition = 'before-J' | 'between-K-A' | 'between-A-2' | 'above-2';
 
@@ -191,6 +212,7 @@ export interface MatchSummaryStats {
   multiplier?: number;
   isSpring?: 'spring' | 'anti-spring' | null;
   scoreDeltas?: number[];
+  status?: 'finished' | 'paused';
 }
 
 export interface MatchRecord {
@@ -203,6 +225,9 @@ export interface MatchRecord {
   dealSeed: number;
   actions: MatchAction[];
   summary: MatchSummaryStats;
+  /** 若由历史对局「重打」衍生而来，记录原件 ID 与原件标签 */
+  rematchOfId?: string;
+  rematchOfLabel?: string;
 }
 
 export interface ScoreRoundRecord {
@@ -216,6 +241,9 @@ export interface ScoreRoundRecord {
   winnerId?: number;
   bombCounts?: number[];
   deltas: number[];
+  streakBonuses?: number[];
+  streakMultipliers?: number[];
+  roundKey?: string;
   names: string[];
   totalsAfter: number[];
 }
@@ -236,6 +264,7 @@ export interface TurnSnapshot {
   biddingStep: 'call' | 'grab';
   bidResponses: number;
   bidMultiplier: number;
+  redealCount: number;
   multiplier: number;
   baseScore: number;
   multiplierCap: MultiplierCap;

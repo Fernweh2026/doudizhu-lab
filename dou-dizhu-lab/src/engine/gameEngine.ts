@@ -13,6 +13,8 @@ import {
   TeamStrategy,
   TurnOrderStrategy,
   TurnSnapshot,
+  WinStreakConfig,
+  WinStreakMultiplierOption,
 } from './types';
 
 let nextLogId = 1;
@@ -21,6 +23,112 @@ let nextRuleChangeId = 1;
 
 export const DEFAULT_BASE_SCORE = 10;
 export const DEFAULT_MULTIPLIER_CAP = 128;
+
+export const DEFAULT_WIN_STREAK_CONFIG: WinStreakConfig = {
+  enabled: true,
+  tier1Threshold: 3,
+  tier1Multiplier: 2,
+  tier2Threshold: 5,
+  tier2Multiplier: 2,
+};
+
+const VALID_STREAK_MULTS = new Set<WinStreakMultiplierOption>([1.5, 2, 3]);
+
+export function normalizeWinStreakConfig(raw?: Partial<WinStreakConfig>): WinStreakConfig {
+  const t1Raw = Number(raw?.tier1Threshold);
+  const tier1Threshold: WinStreakConfig['tier1Threshold'] =
+    t1Raw === 2 || t1Raw === 3 || t1Raw === 4 ? t1Raw : DEFAULT_WIN_STREAK_CONFIG.tier1Threshold;
+  const t1MultRaw = Number(raw?.tier1Multiplier) as WinStreakMultiplierOption;
+  const tier1Multiplier: WinStreakMultiplierOption = VALID_STREAK_MULTS.has(t1MultRaw)
+    ? t1MultRaw
+    : DEFAULT_WIN_STREAK_CONFIG.tier1Multiplier;
+
+  const t2Raw = Math.round(Number(raw?.tier2Threshold));
+  const minT2 = tier1Threshold + 1;
+  const clampedT2 = Number.isFinite(t2Raw)
+    ? Math.max(minT2, Math.min(7, t2Raw))
+    : Math.max(minT2, DEFAULT_WIN_STREAK_CONFIG.tier2Threshold);
+  const tier2Threshold = clampedT2 as WinStreakConfig['tier2Threshold'];
+
+  const t2MultRaw = Number(raw?.tier2Multiplier) as WinStreakMultiplierOption;
+  const tier2Multiplier: WinStreakMultiplierOption = VALID_STREAK_MULTS.has(t2MultRaw)
+    ? t2MultRaw
+    : DEFAULT_WIN_STREAK_CONFIG.tier2Multiplier;
+
+  return {
+    enabled: raw?.enabled !== undefined ? Boolean(raw.enabled) : DEFAULT_WIN_STREAK_CONFIG.enabled,
+    tier1Threshold,
+    tier1Multiplier,
+    tier2Threshold,
+    tier2Multiplier,
+  };
+}
+
+/** 计算开局前已累计连胜数对应的生效倍率（先达成，后一局赢球生效；二档封顶） */
+export function getWinStreakMultiplier(streakBeforeRound: number, raw?: Partial<WinStreakConfig>): number {
+  const cfg = normalizeWinStreakConfig(raw);
+  if (!cfg.enabled) return 1;
+  if (streakBeforeRound >= cfg.tier2Threshold) {
+    return Number((cfg.tier1Multiplier * cfg.tier2Multiplier).toFixed(2));
+  }
+  if (streakBeforeRound >= cfg.tier1Threshold) {
+    return cfg.tier1Multiplier;
+  }
+  return 1;
+}
+
+/**
+ * 个人独立奖池连胜结算：
+ * - 输家只扣本局原场分（零负担）
+ * - 赢家按开局前已达成的连胜倍率各自独立加分，并纳入本局 multiplierCap 截断
+ * - 赢球后连胜 +1，输球立即清零
+ */
+export function applyWinStreakToDeltas(
+  baseDeltas: number[],
+  baseScore: number,
+  roundMultiplier: number,
+  multiplierCap: number,
+  streaksBefore: [number, number, number],
+  rawCfg?: Partial<WinStreakConfig>
+): {
+  deltas: [number, number, number];
+  streakBonuses: [number, number, number];
+  streakMultipliers: [number, number, number];
+  nextStreaks: [number, number, number];
+} {
+  const cfg = normalizeWinStreakConfig(rawCfg);
+  const unitStake = baseScore * roundMultiplier;
+  const deltas: [number, number, number] = [0, 0, 0];
+  const streakBonuses: [number, number, number] = [0, 0, 0];
+  const streakMultipliers: [number, number, number] = [1, 1, 1];
+  const nextStreaks: [number, number, number] = [0, 0, 0];
+
+  for (let i = 0; i < 3; i++) {
+    const baseDelta = baseDeltas[i] ?? 0;
+    const prevStreak = streaksBefore[i] ?? 0;
+    if (baseDelta <= 0) {
+      deltas[i] = baseDelta;
+      nextStreaks[i] = 0;
+      continue;
+    }
+
+    const mult = getWinStreakMultiplier(prevStreak, cfg);
+    streakMultipliers[i] = mult;
+    if (mult > 1 && unitStake > 0) {
+      const seatFactor = Math.abs(baseDelta) / unitStake;
+      const effectiveMult = clampMultiplier(roundMultiplier * mult, multiplierCap);
+      const totalGain = Math.round(baseScore * effectiveMult * seatFactor);
+      const bonus = Math.max(0, totalGain - baseDelta);
+      streakBonuses[i] = bonus;
+      deltas[i] = baseDelta + bonus;
+    } else {
+      deltas[i] = baseDelta;
+    }
+    nextStreaks[i] = prevStreak + 1;
+  }
+
+  return { deltas, streakBonuses, streakMultipliers, nextStreaks };
+}
 
 export function getBombMultiplierFactor(patternType: string): number {
   switch (patternType) {
@@ -118,6 +226,7 @@ function takeSnapshot(state: GameState): TurnSnapshot {
     biddingStep: state.biddingStep,
     bidResponses: state.bidResponses,
     bidMultiplier: state.bidMultiplier,
+    redealCount: state.redealCount,
     multiplier: state.multiplier,
     baseScore: state.baseScore,
     multiplierCap: state.multiplierCap,
@@ -153,8 +262,8 @@ export function createSetupState(deckConfig: DeckConfig, ruleConfig: RuleConfig)
     allCards: cards,
     players: [
       { id: 0, name: '你', isHuman: true, hand: [], isLandlord: false, bombsUsed: 0, lastCards: [] },
-      { id: 1, name: '右家 · 陆羽', isHuman: false, hand: [], isLandlord: false, bombsUsed: 0, lastCards: [] },
-      { id: 2, name: '左家 · 沈括', isHuman: false, hand: [], isLandlord: false, bombsUsed: 0, lastCards: [] },
+      { id: 1, name: '下家 · 陆羽', isHuman: false, hand: [], isLandlord: false, bombsUsed: 0, lastCards: [] },
+      { id: 2, name: '上家 · 沈括', isHuman: false, hand: [], isLandlord: false, bombsUsed: 0, lastCards: [] },
     ],
     bottomCards: [],
     currentTurn: 0,
@@ -169,6 +278,7 @@ export function createSetupState(deckConfig: DeckConfig, ruleConfig: RuleConfig)
     biddingStep: 'call',
     bidResponses: 0,
     bidMultiplier: 1,
+    redealCount: 0,
     multiplier: 1,
     baseScore: DEFAULT_BASE_SCORE,
     multiplierCap: DEFAULT_MULTIPLIER_CAP,
@@ -211,8 +321,8 @@ export function dealNewGame(
 
   const players: PlayerState[] = [
     { id: 0, name: allAi ? 'AI-南 · 玩家位' : '你', isHuman: !allAi, hand: hands[0], isLandlord: false, bombsUsed: 0, lastCards: [] },
-    { id: 1, name: '右家 · 陆羽', isHuman: false, hand: hands[1], isLandlord: false, bombsUsed: 0, lastCards: [] },
-    { id: 2, name: '左家 · 沈括', isHuman: false, hand: hands[2], isLandlord: false, bombsUsed: 0, lastCards: [] },
+    { id: 1, name: '下家 · 陆羽', isHuman: false, hand: hands[1], isLandlord: false, bombsUsed: 0, lastCards: [] },
+    { id: 2, name: '上家 · 沈括', isHuman: false, hand: hands[2], isLandlord: false, bombsUsed: 0, lastCards: [] },
   ];
 
   const startLog = createLog({
@@ -247,6 +357,7 @@ export function dealNewGame(
     biddingStep: 'call',
     bidResponses: 0,
     bidMultiplier: 1,
+    redealCount: 0,
     multiplier: 1,
     baseScore: scoreConfig?.baseScore ?? DEFAULT_BASE_SCORE,
     multiplierCap: scoreConfig?.multiplierCap ?? DEFAULT_MULTIPLIER_CAP,
@@ -269,7 +380,12 @@ export function finishDealingAnimation(state: GameState): GameState {
   return { ...state, phase: 'bidding' };
 }
 
-export function applyBidAction(state: GameState, playerId: number, accept: boolean): GameState {
+export function applyBidAction(
+  state: GameState,
+  playerId: number,
+  accept: boolean,
+  opts?: { withDealingAnim?: boolean }
+): GameState {
   if (state.phase !== 'bidding' || state.biddingTurn !== playerId) return state;
 
   const players = clonePlayers(state.players);
@@ -289,6 +405,17 @@ export function applyBidAction(state: GameState, playerId: number, accept: boole
       if (!state.ruleConfig.allowGrabLandlord) {
         return assignLandlord({ ...state, players, logs, recordedActions, biddingCaller, bidMultiplier }, playerId);
       }
+      // 只有尚未「不叫」的玩家可以参与抢地主；若其余两家均已不叫，叫地主者直接当选
+      const firstGrabberIdx = (() => {
+        for (let step = 1; step < state.playerCount; step++) {
+          const idx = (playerId + step) % state.playerCount;
+          if (players[idx].bidChoice !== 'pass') return idx;
+        }
+        return null;
+      })();
+      if (firstGrabberIdx === null) {
+        return assignLandlord({ ...state, players, logs, recordedActions, biddingCaller, bidMultiplier }, playerId);
+      }
       biddingStep = 'grab';
       bidResponses = 0;
       bidMultiplier = 2;
@@ -302,17 +429,82 @@ export function applyBidAction(state: GameState, playerId: number, accept: boole
         bidResponses,
         bidMultiplier,
         multiplier: bidMultiplier,
-        biddingTurn: nextTurn,
-        currentTurn: nextTurn,
+        biddingTurn: firstGrabberIdx,
+        currentTurn: firstGrabberIdx,
       };
     }
 
     bidResponses += 1;
     if (bidResponses >= state.playerCount) {
-      // 无人叫地主：直接把地主指派给首叫位并标注重新发牌可选
-      const fallback = (playerId + 1) % state.playerCount;
-      logs.push(createLog({ round: 1, kind: 'system', text: `无人叫地主，默认由 ${players[fallback].name} 担任地主` }));
-      return assignLandlord({ ...state, players, logs, recordedActions, bidMultiplier: 1 }, fallback);
+      // 连续无人叫地主：第 1、2 次重新洗牌；第 2 次重洗时明确提示；第 3 轮仍无人叫则随机指定地主
+      const currentRedeals = state.redealCount ?? 0;
+      if (currentRedeals < 2) {
+        const nextRedealCount = currentRedeals + 1;
+        const redealSeed = (state.dealSeed + 10007 * nextRedealCount) % 1_000_000;
+        const summary = summarizeDeck(state.deckConfig, state.playerCount);
+        const shuffled = shuffleCards(state.allCards, redealSeed);
+        const h = summary.activeDeal.handPerPlayer;
+        const nextPlayers = players.map((p, idx) => ({
+          ...p,
+          hand: sortCardsByRank(shuffled.slice(idx * h, (idx + 1) * h)),
+          isLandlord: false,
+          lastAction: undefined,
+          lastCards: [],
+          bidChoice: undefined,
+          lastReason: undefined,
+        }));
+        const nextBottom = shuffled.slice(
+          h * state.playerCount,
+          h * state.playerCount + summary.activeDeal.bottomCards
+        );
+        const firstBidder = redealSeed % state.playerCount;
+        const isFinalRedeal = nextRedealCount >= 2;
+        const bannerText = isFinalRedeal
+          ? '无人叫地主，已重洗牌 · 本轮若仍无地主则随机指定地主'
+          : '无人叫地主，已重新洗牌（第 2 轮）';
+        logs.push(createLog({ round: 1, kind: 'system', text: bannerText }));
+        return {
+          ...state,
+          phase: opts?.withDealingAnim ? 'dealing' : 'bidding',
+          players: nextPlayers,
+          bottomCards: nextBottom,
+          landlordId: null,
+          lastPlay: null,
+          passCount: 0,
+          biddingTurn: firstBidder,
+          currentTurn: firstBidder,
+          biddingCaller: null,
+          biddingStep: 'call',
+          bidResponses: 0,
+          bidMultiplier: 1,
+          redealCount: nextRedealCount,
+          multiplier: 1,
+          logs,
+          recordedActions,
+          lastBanner: {
+            id: nextBannerId++,
+            text: bannerText,
+            tone: isFinalRedeal ? 'crimson' : 'gold',
+          },
+        };
+      }
+
+      // 连续三轮均无人叫地主：基于初始种子确定性随机指定地主（回放与联机可完全复现）
+      const randomLandlord = (state.dealSeed + 37) % state.playerCount;
+      const shortName = players[randomLandlord].name.replace(/^.*?·\s*/, '');
+      const text = `本轮仍无地主，已随机指定 ${shortName} 为地主`;
+      logs.push(createLog({ round: 1, kind: 'system', text }));
+      return assignLandlord(
+        {
+          ...state,
+          players,
+          logs,
+          recordedActions,
+          bidMultiplier: 1,
+          lastBanner: { id: nextBannerId++, text, tone: 'gold' },
+        },
+        randomLandlord
+      );
     }
 
     return {
@@ -326,7 +518,10 @@ export function applyBidAction(state: GameState, playerId: number, accept: boole
     };
   }
 
-  // grab 阶段
+  // grab 阶段（标准斗地主：不叫者不可抢；有人抢后，原叫地主者拥有最终反抢机会）
+  const originalCaller = players.find((p) => p.bidChoice === 'call')?.id ?? null;
+  const isFinalCounterGrab = originalCaller !== null && playerId === originalCaller;
+
   actor.bidChoice = accept ? 'grab' : 'nograb';
   actor.lastAction = accept ? '抢地主' : '不抢';
   logs.push(createLog({ round: 1, kind: 'bid', actorName: actor.name, text: `${actor.name}：${actor.lastAction}` }));
@@ -337,24 +532,54 @@ export function applyBidAction(state: GameState, playerId: number, accept: boole
   }
   bidResponses += 1;
 
-  // 简化而标准的抢地主收尾：最多两轮抢完立即定地主
-  if (bidResponses >= 2) {
+  // 若是原叫地主者的最终反抢回合，当场拍板定地主
+  if (isFinalCounterGrab) {
     const landlord = biddingCaller ?? playerId;
     return assignLandlord({ ...state, players, logs, recordedActions, biddingCaller: landlord, bidMultiplier }, landlord);
   }
 
-  return {
-    ...state,
-    players,
-    logs,
-    recordedActions,
-    biddingCaller,
-    bidResponses,
-    bidMultiplier,
-    multiplier: bidMultiplier,
-    biddingTurn: nextTurn,
-    currentTurn: nextTurn,
-  };
+  // 继续寻找下一位尚未表态（既未不叫、也未叫/抢/不抢）的顺时针玩家
+  let nextEligible: number | null = null;
+  for (let step = 1; step < state.playerCount; step++) {
+    const idx = (playerId + step) % state.playerCount;
+    if (players[idx].bidChoice === undefined) {
+      nextEligible = idx;
+      break;
+    }
+  }
+  if (nextEligible !== null) {
+    return {
+      ...state,
+      players,
+      logs,
+      recordedActions,
+      biddingCaller,
+      bidResponses,
+      bidMultiplier,
+      multiplier: bidMultiplier,
+      biddingTurn: nextEligible,
+      currentTurn: nextEligible,
+    };
+  }
+
+  // 所有有资格的其他玩家已表态：若无人抢过地主，原叫地主者直接当选；否则轮回原叫地主者最终反抢
+  if (originalCaller !== null && biddingCaller !== originalCaller) {
+    return {
+      ...state,
+      players,
+      logs,
+      recordedActions,
+      biddingCaller,
+      bidResponses,
+      bidMultiplier,
+      multiplier: bidMultiplier,
+      biddingTurn: originalCaller,
+      currentTurn: originalCaller,
+    };
+  }
+
+  const landlord = biddingCaller ?? originalCaller ?? playerId;
+  return assignLandlord({ ...state, players, logs, recordedActions, biddingCaller: landlord, bidMultiplier }, landlord);
 }
 
 function assignLandlord(state: GameState, landlordId: number): GameState {
@@ -622,7 +847,10 @@ export function updateRulesLive(state: GameState, nextRules: RuleConfig): GameSt
 }
 
 /** 从当前 GameState 打包生成轻量 MatchRecord（每局约 3~5KB） */
-export function buildMatchRecord(state: GameState): MatchRecord {
+export function buildMatchRecord(
+  state: GameState,
+  options?: { paused?: boolean; rematchOfId?: string; rematchOfLabel?: string }
+): MatchRecord {
   const patternCounts: Record<string, number> = {};
   state.logs.forEach((l) => {
     if (l.kind === 'play' && l.patternLabel) {
@@ -658,7 +886,10 @@ export function buildMatchRecord(state: GameState): MatchRecord {
       multiplier: state.multiplier,
       isSpring: state.springType,
       scoreDeltas: state.lastScoreDeltas ? state.lastScoreDeltas.slice() : undefined,
+      status: options?.paused ? 'paused' : state.phase === 'finished' ? 'finished' : 'paused',
     },
+    ...(options?.rematchOfId ? { rematchOfId: options.rematchOfId } : {}),
+    ...(options?.rematchOfLabel ? { rematchOfLabel: options.rematchOfLabel } : {}),
   };
 }
 
@@ -703,6 +934,83 @@ export function undoLastHumanTurn(state: GameState): GameState {
   };
 }
 
+export type BombTier = 'standard' | 'super';
+
+/** 区分普通炸弹（四炸/双王炸）与超级炸弹（五炸/三王炸/四王炸） */
+export function getBombTier(patternType: string): BombTier | null {
+  switch (patternType) {
+    case 'four_bomb':
+    case 'dual_joker_bomb':
+      return 'standard';
+    case 'five_bomb':
+    case 'tri_joker_bomb':
+    case 'quad_joker_bomb':
+      return 'super';
+    default:
+      return null;
+  }
+}
+
+/**
+ * 扫描手牌中「真正成型」的完整炸弹（严格遵循当前规则开关），
+ * 返回 cardId -> 最高炸弹等级（'standard' | 'super'）。
+ */
+export function detectHandBombTiers(hand: Card[], rules: RuleConfig): Map<string, BombTier> {
+  const result = new Map<string, BombTier>();
+  const upgrade = (cardId: string, tier: BombTier) => {
+    const prev = result.get(cardId);
+    if (tier === 'super' || !prev) result.set(cardId, tier);
+  };
+
+  // 1. 普通点数炸弹（四炸 / 五炸）
+  const byOrder = new Map<number, Card[]>();
+  const jokers: Card[] = [];
+  for (const c of hand) {
+    if (c.isJoker) {
+      jokers.push(c);
+    } else {
+      const list = byOrder.get(c.order);
+      if (list) list.push(c);
+      else byOrder.set(c.order, [c]);
+    }
+  }
+  byOrder.forEach((group) => {
+    if (group.length >= 5 && rules.fiveCardBombEnabled) {
+      group.forEach((c) => upgrade(c.id, 'super'));
+    } else if (group.length === 4 && rules.fourAsBomb) {
+      group.forEach((c) => upgrade(c.id, 'standard'));
+    }
+  });
+
+  // 2. 王炸（严格按四王 / 三王 / 双王规则判定）
+  const distinctKinds = new Set(jokers.map((c) => c.jokerKind).filter(Boolean));
+  const hasQuad =
+    (rules.quadJokerRule === 'any-four' && jokers.length >= 4) ||
+    (rules.quadJokerRule === 'all-distinct' && distinctKinds.size >= 4);
+  if (hasQuad) {
+    jokers.forEach((c) => upgrade(c.id, 'super'));
+    return result;
+  }
+
+  if (rules.triJokerRule === 'all-distinct-only' && distinctKinds.size >= 3) {
+    jokers.forEach((c) => upgrade(c.id, 'super'));
+    return result;
+  }
+
+  if (rules.dualJokerRule === 'classic-only') {
+    const smalls = jokers.filter((c) => c.jokerKind === 'small');
+    const bigs = jokers.filter((c) => c.jokerKind === 'big');
+    if (smalls.length > 0 && bigs.length > 0) {
+      smalls.forEach((c) => upgrade(c.id, 'standard'));
+      bigs.forEach((c) => upgrade(c.id, 'standard'));
+    }
+  } else if (rules.dualJokerRule === 'any-distinct-pair' && distinctKinds.size >= 2) {
+    jokers.forEach((c) => upgrade(c.id, 'standard'));
+  }
+
+  return result;
+}
+
 /** 判断某一组手牌在无上家限制时是否合法（辅助 UI 预览标签） */
 export function previewPatternLabel(selected: Card[], rules: RuleConfig, prev: GameState['lastPlay'], playerId: number, handSize: number, bombsUsed: number) {
   const prevPattern = prev && prev.playerId !== playerId ? prev.pattern : null;
@@ -712,12 +1020,18 @@ export function previewPatternLabel(selected: Card[], rules: RuleConfig, prev: G
     playerBombsUsed: bombsUsed,
   });
   if (res.valid && res.pattern) {
-    return { valid: true, label: res.pattern.label, isBomb: res.pattern.isBomb };
+    return {
+      valid: true,
+      label: res.pattern.label,
+      isBomb: res.pattern.isBomb,
+      bombTier: res.pattern.isBomb ? getBombTier(res.pattern.type) : null,
+    };
   }
   const anyPat = analyzePatterns(selected, rules)[0];
   return {
     valid: false,
     label: anyPat ? `${anyPat.label} · ${res.reason}` : res.reason ?? '非法牌型',
-    isBomb: false,
+    isBomb: Boolean(anyPat?.isBomb),
+    bombTier: anyPat?.isBomb ? getBombTier(anyPat.type) : null,
   };
 }

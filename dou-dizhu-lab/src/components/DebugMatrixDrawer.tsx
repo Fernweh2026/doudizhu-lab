@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
-import { ArrowLeft, ArrowRight, BarChart3, BookmarkPlus, Check, Clock, Copy, History, Home, Layers, Lock, Play, RefreshCw, RotateCcw, SlidersHorizontal, Sparkles, Trash2, Trophy, X } from 'lucide-react';
+import { Flame, ArrowLeft, ArrowRight, BarChart3, BookmarkPlus, Check, Clock, Copy, History, Home, Layers, Lock, Play, RefreshCw, RotateCcw, SlidersHorizontal, Sparkles, Trash2, Trophy, X } from 'lucide-react';
 import { summarizeDeck } from '../engine/deck';
+import { DEFAULT_WIN_STREAK_CONFIG, getWinStreakMultiplier, normalizeWinStreakConfig } from '../engine/gameEngine';
 import { LabPreset } from '../engine/presets';
+import { computeClassicDiffs } from '../utils/ruleDiffs';
 import {
+  AiLevel,
   BombOrderPreset,
   DeckConfig,
-  DualJokerRule,
   ExtraFacePosition,
   FourAttachMode,
   GameState,
@@ -16,9 +18,10 @@ import {
   RuleConfig,
   SeriesLength,
   SimStats,
-  TriJokerRule,
   TripleMode,
   TurnTimerSeconds,
+  WinStreakConfig,
+  WinStreakMultiplierOption,
 } from '../engine/types';
 import { DiscardMatrixView } from './DiscardMatrixView';
 import { SimulatorPanel } from './SimulatorPanel';
@@ -39,10 +42,13 @@ interface DebugMatrixDrawerProps {
   sessionScores: number[];
   sessionWins: number[];
   sessionBombs: number[];
+  sessionStreaks?: number[];
   seriesRoundIndex: number;
   canReturnToGame?: boolean;
   /** 联机客机端规则面板只读，以房主设置为准 */
   rulesReadOnly?: boolean;
+  /** 是否处于联机模式（隐藏批量跑局等单机调试功能） */
+  isMultiplayer?: boolean;
   onChangeDeck: (next: DeckConfig) => void;
   onChangeRules: (next: RuleConfig) => void;
   onChangeMatchSettings: (next: MatchSettings) => void;
@@ -66,16 +72,17 @@ const SwitchRow: React.FC<{
   checked: boolean;
   onChange: (v: boolean) => void;
   badge?: string;
-}> = ({ label, desc, checked, onChange, badge }) => (
+  large?: boolean;
+}> = ({ label, desc, checked, onChange, badge, large }) => (
   <div className={`lab-toggle ${checked ? 'on' : ''}`} onClick={() => onChange(!checked)}>
     <div style={{ minWidth: 0 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 500, color: 'var(--text-main)' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: large ? 14.5 : 12, fontWeight: 500, color: 'var(--text-main)' }}>
         <span>{label}</span>
         {badge && (
           <span
             style={{
-              fontSize: 9,
-              padding: '1px 5px',
+              fontSize: large ? 11 : 9,
+              padding: '1px 6px',
               borderRadius: 4,
               background: 'rgba(255,255,255,0.09)',
               color: 'var(--accent)',
@@ -85,7 +92,7 @@ const SwitchRow: React.FC<{
           </span>
         )}
       </div>
-      {desc && <div style={{ fontSize: 10, color: 'var(--text-dim)', marginTop: 2 }}>{desc}</div>}
+      {desc && <div style={{ fontSize: large ? 12.5 : 10, color: 'var(--text-dim)', marginTop: 3 }}>{desc}</div>}
     </div>
     <div className={`switch-track ${checked ? 'on' : ''}`}>
       <div className="switch-thumb" />
@@ -101,35 +108,36 @@ const Stepper: React.FC<{
   disabled?: boolean;
   onChange: (v: number) => void;
   suffix?: string;
-}> = ({ label, value, min, max, disabled, onChange, suffix = '' }) => (
+  large?: boolean;
+}> = ({ label, value, min, max, disabled, onChange, suffix = '', large }) => (
   <div
     style={{
       display: 'flex',
       alignItems: 'center',
       justifyContent: 'space-between',
-      padding: '6px 10px',
+      padding: large ? '8px 14px' : '6px 10px',
       borderRadius: 10,
       background: 'rgba(255,255,255,0.035)',
       border: '1px solid rgba(255,255,255,0.06)',
       opacity: disabled ? 0.52 : 1,
     }}
   >
-    <span style={{ fontSize: 12, color: 'var(--text-main)' }}>{label}</span>
-    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+    <span style={{ fontSize: large ? 14.5 : 12, color: 'var(--text-main)' }}>{label}</span>
+    <div style={{ display: 'flex', alignItems: 'center', gap: large ? 10 : 8 }}>
       <button
         className="btn-glass"
-        style={{ padding: '2px 8px', fontSize: 13, minWidth: 24 }}
+        style={{ padding: large ? '4px 11px' : '2px 8px', fontSize: large ? 16 : 13, minWidth: large ? 32 : 24 }}
         disabled={disabled || value <= min}
         onClick={() => onChange(Math.max(min, value - 1))}
       >
         −
       </button>
-      <span style={{ fontFamily: 'var(--font-mono)', fontSize: 12, minWidth: 28, textAlign: 'center', fontWeight: 600 }}>
+      <span style={{ fontFamily: 'var(--font-mono)', fontSize: large ? 15 : 12, minWidth: large ? 42 : 28, textAlign: 'center', fontWeight: 600 }}>
         {value}{suffix}
       </span>
       <button
         className="btn-glass"
-        style={{ padding: '2px 8px', fontSize: 13, minWidth: 24 }}
+        style={{ padding: large ? '4px 11px' : '2px 8px', fontSize: large ? 16 : 13, minWidth: large ? 32 : 24 }}
         disabled={disabled || value >= max}
         onClick={() => onChange(Math.min(max, value + 1))}
       >
@@ -154,9 +162,11 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
   sessionScores,
   sessionWins,
   sessionBombs,
+  sessionStreaks = [0, 0, 0],
   seriesRoundIndex,
   canReturnToGame = false,
   rulesReadOnly = false,
+  isMultiplayer = false,
   onChangeDeck,
   onChangeRules,
   onChangeMatchSettings,
@@ -179,15 +189,29 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
   const [copiedPresets, setCopiedPresets] = useState(false);
 
   const handleCopyPresetsJson = () => {
-    const json = JSON.stringify(customPresets, null, 2);
+    const payload = {
+      presets: [...builtinPresets, ...customPresets],
+      customPresets,
+      overriddenBuiltinIds: Array.from(overriddenBuiltinIds),
+    };
+    const json = JSON.stringify(payload, null, 2);
     navigator.clipboard?.writeText(json).then(() => {
       setCopiedPresets(true);
       window.setTimeout(() => setCopiedPresets(false), 1800);
     }).catch(() => {});
   };
   const isSetup = mode === 'setup';
+  const fs = (drawerSize: number, setupSize: number) => (isSetup ? setupSize : drawerSize);
   const isDeckLocked = !isSetup || rulesReadOnly;
   const summary = summarizeDeck(deckConfig, 3);
+  const hasFifthSuit = deckConfig.suitCount >= 5;
+  const distinctJokerKinds =
+    (deckConfig.smallJokerCount > 0 ? 1 : 0) +
+    (deckConfig.bigJokerCount > 0 ? 1 : 0) +
+    (deckConfig.colorJokerCount > 0 ? 1 : 0);
+  const hasThreeDistinctJokers = distinctJokerKinds >= 3;
+  const totalJokers =
+    deckConfig.smallJokerCount + deckConfig.bigJokerCount + deckConfig.colorJokerCount;
 
   const patchDeck = (patch: Partial<DeckConfig>) => {
     if (isDeckLocked) return;
@@ -201,47 +225,47 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
   };
 
   const verticalAxis = (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: isSetup ? 12 : 10 }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600, color: 'var(--accent)' }}>
-          <Layers size={15} /> 纵向轴 · 牌库加料组块
+        <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: fs(13, 17), fontWeight: 700, color: 'var(--accent)' }}>
+          <Layers size={fs(15, 18)} /> 牌库组块
         </div>
         {isDeckLocked ? (
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 10, color: 'var(--text-dim)' }}>
-            <Lock size={11} /> 开局已锁定
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: fs(10, 12.5), color: 'var(--text-dim)' }}>
+            <Lock size={fs(11, 13)} /> 开局已锁定
           </span>
         ) : (
-          <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>自由组合叠加</span>
+          <span style={{ fontSize: fs(10, 12.5), color: 'var(--text-muted)' }}>自由组合叠加</span>
         )}
       </div>
 
       {/* 花色数量 */}
       <div
         style={{
-          padding: 10,
+          padding: isSetup ? 13 : 10,
           borderRadius: 12,
           background: 'rgba(255,255,255,0.03)',
           border: '1px solid rgba(255,255,255,0.07)',
           display: 'flex',
           flexDirection: 'column',
-          gap: 8,
+          gap: isSetup ? 10 : 8,
           opacity: isDeckLocked ? 0.6 : 1,
         }}
       >
-        <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>花色数量（每点配齐对应张数）</div>
+        <div style={{ fontSize: fs(11, 13.5), color: 'var(--text-muted)' }}>花色数量（每点配齐对应张数）</div>
         <div style={{ display: 'flex', gap: 8 }}>
           {[4, 5].map((sc) => (
             <button
               key={sc}
               disabled={isDeckLocked}
               className={`lab-chip ${deckConfig.suitCount === sc ? 'active' : ''}`}
-              style={{ flex: 1, justifyContent: 'center', padding: '7px 10px' }}
+              style={{ flex: 1, justifyContent: 'center', padding: isSetup ? '9px 12px' : '7px 10px' }}
               onClick={() => patchDeck({ suitCount: sc as 4 | 5 })}
             >
               <span>{sc} 花色</span>
               {sc === 5 && (
                 <span style={{ background: '#faf7f1', borderRadius: 4, padding: '1px 2px', display: 'inline-flex' }}>
-                  <SuitGlyph suit="treble" size={12} />
+                  <SuitGlyph suit="treble" size={fs(12, 15)} />
                 </span>
               )}
             </button>
@@ -252,19 +276,19 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
       {/* 新花牌点数（与 J/Q/K 同级） */}
       <div
         style={{
-          padding: 10,
+          padding: isSetup ? 13 : 10,
           borderRadius: 12,
           background: 'rgba(255,255,255,0.03)',
           border: '1px solid rgba(255,255,255,0.07)',
           display: 'flex',
           flexDirection: 'column',
-          gap: 8,
+          gap: isSetup ? 10 : 8,
           opacity: isDeckLocked ? 0.6 : 1,
         }}
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>新增花牌点数（配齐全部花色）</span>
-          <span style={{ fontSize: 10, color: 'var(--accent)', fontFamily: 'var(--font-mono)' }}>
+          <span style={{ fontSize: fs(11, 13.5), color: 'var(--text-muted)' }}>新增花牌点数（配齐全部花色）</span>
+          <span style={{ fontSize: fs(10, 12.5), color: 'var(--accent)', fontFamily: 'var(--font-mono)' }}>
             +{deckConfig.extraFaceCards * deckConfig.suitCount} 张
           </span>
         </div>
@@ -285,7 +309,7 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
         {deckConfig.extraFaceCards > 0 && (
           <>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <label style={{ fontSize: 10, color: 'var(--text-dim)' }}>插入位置</label>
+              <label style={{ fontSize: fs(10, 12.5), color: 'var(--text-dim)' }}>插入位置</label>
               <select
                 className="lab-select"
                 disabled={isDeckLocked}
@@ -307,7 +331,7 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
             >
               {Array.from({ length: deckConfig.extraFaceCards }).map((_, idx) => (
                 <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-                  <span style={{ fontSize: 11, color: 'var(--text-dim)', whiteSpace: 'nowrap', flexShrink: 0 }}>花牌 {idx + 1}</span>
+                  <span style={{ fontSize: fs(11, 13.5), color: 'var(--text-dim)', whiteSpace: 'nowrap', flexShrink: 0 }}>花牌 {idx + 1}</span>
                   <input
                     className="lab-input"
                     disabled={isDeckLocked}
@@ -336,31 +360,31 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
       </div>
 
       {/* 王牌组块 */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-        <div style={{ fontSize: 11, color: 'var(--text-muted)', paddingLeft: 2 }}>王牌自由加料</div>
-        <Stepper label="小王" value={deckConfig.smallJokerCount} min={0} max={4} disabled={isDeckLocked} onChange={(v) => patchDeck({ smallJokerCount: v })} suffix=" 张" />
-        <Stepper label="大王" value={deckConfig.bigJokerCount} min={0} max={4} disabled={isDeckLocked} onChange={(v) => patchDeck({ bigJokerCount: v })} suffix=" 张" />
-        <Stepper label="教皇（新王）" value={deckConfig.colorJokerCount} min={0} max={3} disabled={isDeckLocked} onChange={(v) => patchDeck({ colorJokerCount: v })} suffix=" 张" />
+      <div style={{ display: 'flex', flexDirection: 'column', gap: isSetup ? 8 : 6 }}>
+        <div style={{ fontSize: fs(11, 13.5), color: 'var(--text-muted)', paddingLeft: 2 }}>王牌自由加料</div>
+        <Stepper large={isSetup} label="小王" value={deckConfig.smallJokerCount} min={0} max={4} disabled={isDeckLocked} onChange={(v) => patchDeck({ smallJokerCount: v })} suffix=" 张" />
+        <Stepper large={isSetup} label="大王" value={deckConfig.bigJokerCount} min={0} max={4} disabled={isDeckLocked} onChange={(v) => patchDeck({ bigJokerCount: v })} suffix=" 张" />
+        <Stepper large={isSetup} label="教皇（新王）" value={deckConfig.colorJokerCount} min={0} max={3} disabled={isDeckLocked} onChange={(v) => patchDeck({ colorJokerCount: v })} suffix=" 张" />
 
         {/* 王牌大小顺序调整窗口（从小到大） */}
         <div
           style={{
             marginTop: 4,
-            padding: '9px 10px',
+            padding: isSetup ? '12px 13px' : '9px 10px',
             borderRadius: 10,
             background: 'rgba(255,255,255,0.03)',
             border: '1px solid rgba(255,255,255,0.08)',
             display: 'flex',
             flexDirection: 'column',
-            gap: 7,
+            gap: isSetup ? 9 : 7,
             opacity: isDeckLocked ? 0.6 : 1,
           }}
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>王牌大小顺序</span>
-            <span style={{ fontSize: 10, color: 'var(--text-dim)' }}>左小 &lt; 中 &lt; 右大</span>
+            <span style={{ fontSize: fs(11, 13.5), color: 'var(--text-muted)' }}>王牌大小顺序</span>
+            <span style={{ fontSize: fs(10, 12.5), color: 'var(--text-dim)' }}>左小 &lt; 中 &lt; 右大</span>
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr auto 1fr auto 1fr', alignItems: 'center', gap: 4 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr auto 1fr auto 1fr', alignItems: 'center', gap: isSetup ? 6 : 4 }}>
             {deckConfig.jokerOrder.map((kind, idx) => {
               const label = kind === 'small' ? '小王' : kind === 'big' ? '大王' : '教皇';
               const count =
@@ -381,80 +405,56 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
                       display: 'flex',
                       flexDirection: 'column',
                       alignItems: 'center',
-                      gap: 4,
-                      padding: '6px 4px',
+                      gap: isSetup ? 6 : 4,
+                      padding: isSetup ? '8px 6px' : '6px 4px',
                       borderRadius: 9,
                       background: count > 0 ? 'rgba(250,247,241,0.08)' : 'rgba(255,255,255,0.02)',
                       border: `1px solid ${count > 0 ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.06)'}`,
                       opacity: count > 0 ? 1 : 0.45,
                     }}
                   >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
                       <span style={{ background: '#faf7f1', borderRadius: 4, padding: 2, display: 'inline-flex' }}>
-                        <SuitGlyph suit="joker" jokerKind={kind} size={13} />
+                        <SuitGlyph suit="joker" jokerKind={kind} size={fs(13, 16)} />
                       </span>
-                      <span style={{ fontSize: 11.5, fontWeight: 600 }}>{label}</span>
+                      <span style={{ fontSize: fs(11.5, 14), fontWeight: 600 }}>{label}</span>
                     </div>
-                    <div style={{ display: 'flex', gap: 4 }}>
+                    <div style={{ display: 'flex', gap: 5 }}>
                       <button
                         className="btn-glass"
-                        style={{ padding: '1px 5px', fontSize: 10 }}
+                        style={{ padding: isSetup ? '3px 8px' : '1px 5px', fontSize: fs(10, 12) }}
                         disabled={isDeckLocked || idx === 0}
                         onClick={() => swapWith(idx - 1)}
                         title="调小一位"
                       >
-                        <ArrowLeft size={10} />
+                        <ArrowLeft size={fs(10, 13)} />
                       </button>
                       <button
                         className="btn-glass"
-                        style={{ padding: '1px 5px', fontSize: 10 }}
+                        style={{ padding: isSetup ? '3px 8px' : '1px 5px', fontSize: fs(10, 12) }}
                         disabled={isDeckLocked || idx === 2}
                         onClick={() => swapWith(idx + 1)}
                         title="调大一位"
                       >
-                        <ArrowRight size={10} />
+                        <ArrowRight size={fs(10, 13)} />
                       </button>
                     </div>
                   </div>
-                  {idx < 2 && <span style={{ fontSize: 11, color: 'var(--text-dim)', fontFamily: 'var(--font-mono)' }}>&lt;</span>}
+                  {idx < 2 && <span style={{ fontSize: fs(11, 14), color: 'var(--text-dim)', fontFamily: 'var(--font-mono)' }}>&lt;</span>}
                 </React.Fragment>
               );
             })}
           </div>
-          <div style={{ fontSize: 10, color: 'var(--text-dim)' }}>
+          <div style={{ fontSize: fs(10, 12.5), color: 'var(--text-dim)', lineHeight: 1.4 }}>
             同时影响单王、同色双王对子、异色双王炸比大小、记牌器排序及 AI 估值。
           </div>
         </div>
       </div>
 
-      {/* 底牌选择 */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-        <div style={{ fontSize: 11, color: 'var(--text-muted)', paddingLeft: 2 }}>发牌分配（底牌张数）</div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
-          <button
-            disabled={isDeckLocked}
-            className={`lab-chip ${deckConfig.bottomCardCount === 'auto' ? 'active' : ''}`}
-            onClick={() => patchDeck({ bottomCardCount: 'auto' })}
-          >
-            自动推荐
-          </button>
-          {summary.dealOptions.map((opt) => (
-            <button
-              key={opt.bottomCards}
-              disabled={isDeckLocked}
-              className={`lab-chip ${deckConfig.bottomCardCount === opt.bottomCards ? 'active' : ''}`}
-              onClick={() => patchDeck({ bottomCardCount: opt.bottomCards })}
-            >
-              {opt.handPerPlayer} / {opt.bottomCards}底
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* 实时牌库数学指标卡 */}
+      {/* 精简合并后的牌库摘要卡（移除重复的独立发牌分配行） */}
       <div
         style={{
-          padding: 11,
+          padding: isSetup ? '13px 15px' : '10px 12px',
           borderRadius: 12,
           background: 'linear-gradient(145deg, rgba(216,183,116,0.11), rgba(255,255,255,0.02))',
           border: '1px solid var(--accent-border)',
@@ -464,29 +464,39 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
         }}
       >
         <div>
-          <div style={{ fontSize: 10, color: 'var(--text-dim)' }}>总牌数</div>
-          <div style={{ fontSize: 18, fontWeight: 700, fontFamily: 'var(--font-mono)', color: 'var(--accent)' }}>
+          <div style={{ fontSize: fs(10, 12.5), color: 'var(--text-dim)' }}>总牌数</div>
+          <div style={{ fontSize: fs(18, 25), fontWeight: 700, fontFamily: 'var(--font-mono)', color: 'var(--accent)' }}>
             {summary.totalCards}
           </div>
         </div>
         <div>
-          <div style={{ fontSize: 10, color: 'var(--text-dim)' }}>每人 / 底牌</div>
-          <div style={{ fontSize: 13, fontWeight: 600, fontFamily: 'var(--font-mono)', paddingTop: 4 }}>
+          <div style={{ fontSize: fs(10, 12.5), color: 'var(--text-dim)' }}>每人 / 底牌</div>
+          <div style={{ fontSize: fs(13.5, 18), fontWeight: 600, fontFamily: 'var(--font-mono)', paddingTop: isSetup ? 5 : 4 }}>
             {summary.activeDeal.handPerPlayer} / {summary.activeDeal.bottomCards}
           </div>
         </div>
         <div>
-          <div style={{ fontSize: 10, color: 'var(--text-dim)' }}>地主手牌</div>
-          <div style={{ fontSize: 13, fontWeight: 600, fontFamily: 'var(--font-mono)', paddingTop: 4 }}>
+          <div style={{ fontSize: fs(10, 12.5), color: 'var(--text-dim)' }}>地主手牌</div>
+          <div style={{ fontSize: fs(13.5, 18), fontWeight: 600, fontFamily: 'var(--font-mono)', paddingTop: isSetup ? 5 : 4 }}>
             {summary.activeDeal.landlordTotal} 张
           </div>
         </div>
-        <div style={{ gridColumn: 'span 3', display: 'flex', flexWrap: 'wrap', gap: 10, fontSize: 10, color: 'var(--text-muted)', paddingTop: 4, borderTop: '1px solid rgba(255,255,255,0.07)' }}>
-          <span>普通牌 {summary.normalCards}</span>
-          <span>王牌 {summary.jokerCards}</span>
-          <span>最长顺 {summary.maxStraightLen}连</span>
-          <span>同点上限 {summary.maxSameRankCount}</span>
-          {summary.hasTriJokerPotential && <span style={{ color: '#f3b7b7' }}>可凑三色王炸</span>}
+        <div
+          style={{
+            gridColumn: 'span 3',
+            display: 'flex',
+            flexWrap: 'wrap',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 8,
+            fontSize: fs(10, 13),
+            color: 'var(--text-muted)',
+            paddingTop: 6,
+            borderTop: '1px solid rgba(255,255,255,0.07)',
+          }}
+        >
+          <span>普通牌 {summary.normalCards} · 王牌 {summary.jokerCards} · 最长顺 {summary.maxStraightLen}连</span>
+          <span style={{ color: 'var(--accent)', opacity: 0.85 }}>自动分配底牌</span>
         </div>
       </div>
 
@@ -499,20 +509,20 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
   );
 
   const horizontalAxis = (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10, opacity: rulesReadOnly ? 0.62 : 1, pointerEvents: rulesReadOnly ? 'none' : 'auto' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: isSetup ? 12 : 10, opacity: rulesReadOnly ? 0.62 : 1, pointerEvents: rulesReadOnly ? 'none' : 'auto' }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600, color: 'var(--accent)' }}>
-          <SlidersHorizontal size={15} /> 横向轴 · 出牌规则限制
+        <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: fs(13, 17), fontWeight: 700, color: 'var(--accent)' }}>
+          <SlidersHorizontal size={fs(15, 18)} /> 出牌规则
         </div>
-        <span style={{ fontSize: 10, color: rulesReadOnly ? 'var(--text-dim)' : 'var(--emerald-ok)' }}>
+        <span style={{ fontSize: fs(10, 12.5), color: rulesReadOnly ? 'var(--text-dim)' : 'var(--emerald-ok)' }}>
           {rulesReadOnly ? '房主控制（只读）' : '支持局中热切换'}
         </span>
       </div>
 
       {/* 顺子与连对 */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: isSetup ? 9 : 6 }}>
         <div>
-          <div style={{ fontSize: 10, color: 'var(--text-dim)', marginBottom: 4 }}>顺子起算</div>
+          <div style={{ fontSize: fs(10, 12.5), color: 'var(--text-dim)', marginBottom: 4 }}>顺子起算</div>
           <select
             className="lab-select"
             value={ruleConfig.minStraightLen}
@@ -524,7 +534,7 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
           </select>
         </div>
         <div>
-          <div style={{ fontSize: 10, color: 'var(--text-dim)', marginBottom: 4 }}>连对起算</div>
+          <div style={{ fontSize: fs(10, 12.5), color: 'var(--text-dim)', marginBottom: 4 }}>连对起算</div>
           <select
             className="lab-select"
             value={ruleConfig.minPairSeqLen}
@@ -536,7 +546,7 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
           </select>
         </div>
         <div>
-          <div style={{ fontSize: 10, color: 'var(--text-dim)', marginBottom: 4 }}>飞机起连</div>
+          <div style={{ fontSize: fs(10, 12.5), color: 'var(--text-dim)', marginBottom: 4 }}>飞机起连</div>
           <select
             className="lab-select"
             value={ruleConfig.minTripleSeqLen}
@@ -549,123 +559,201 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
         </div>
       </div>
 
-      {/* 三张 & 飞机（统一跟随三张带牌规则） */}
+      {/* 三带 & 飞机（飞机始终跟随三带规则） */}
       <div>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-          <span style={{ fontSize: 10, color: 'var(--text-dim)' }}>三张与飞机带牌限制</span>
-          <span style={{ fontSize: 9.5, color: 'var(--accent)', opacity: 0.85 }}>飞机始终跟随三张规则</span>
+          <span style={{ fontSize: fs(10, 12.5), color: 'var(--text-dim)' }}>三带与飞机规则</span>
+          <span style={{ fontSize: fs(9.5, 12), color: 'var(--accent)', opacity: 0.85 }}>飞机始终跟随三带规则</span>
         </div>
         <select
           className="lab-select"
           value={ruleConfig.tripleMode}
           onChange={(e) => patchRule({ tripleMode: e.target.value as TripleMode })}
         >
-          <option value="free-or-pair">可不带 / 可带对（禁带单）</option>
-          <option value="pair-only">必须带对子（禁不带 / 带单）</option>
-          <option value="free-or-single-or-pair">原版（不带 / 带单 / 带对）</option>
+          <option value="free-or-pair">可不带 / 可带对，禁带单</option>
+          <option value="pair-only">必须带对子</option>
+          <option value="free-or-single-or-pair">原版：不带 / 带单 / 带对</option>
         </select>
       </div>
 
-      {/* 四张 & 五花 */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      {/* 四张 & 五花（仅在 5 花色时显示五花炸开关） */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: isSetup ? 8 : 6 }}>
         <SwitchRow
+          large={isSetup}
           label="四张直接算炸弹"
           desc="关闭后纯四张不能单出，必须带牌"
           checked={ruleConfig.fourAsBomb}
           onChange={(v) => patchRule({ fourAsBomb: v })}
         />
-        <div style={{ display: 'grid', gridTemplateColumns: '1.25fr 0.75fr', gap: 6, alignItems: 'end' }}>
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: hasFifthSuit ? '1.25fr 0.75fr' : '1fr',
+            gap: isSetup ? 9 : 6,
+            alignItems: 'end',
+          }}
+        >
           <div>
-            <div style={{ fontSize: 10, color: 'var(--text-dim)', marginBottom: 4 }}>四张带牌模式</div>
+            <div style={{ fontSize: fs(10, 12.5), color: 'var(--text-dim)', marginBottom: 4 }}>四带规则</div>
             <select
               className="lab-select"
-              value={ruleConfig.fourAttachMode}
+              value={ruleConfig.fourAttachMode === 'two-pairs-only' || ruleConfig.fourAttachMode === 'none' ? ruleConfig.fourAttachMode : 'two-singles-or-two-pairs'}
               onChange={(e) => patchRule({ fourAttachMode: e.target.value as FourAttachMode })}
             >
-              <option value="two-singles-or-two-pairs">4+2单 或 4+2对</option>
-              <option value="two-singles-or-one-pair">4+2单 或 4+1对 (6张)</option>
-              <option value="two-pairs-only">严格：仅 4+2对</option>
-              <option value="one-or-two-singles-or-two-pairs">宽松：4+1/2单 或 2对</option>
+              <option value="two-singles-or-two-pairs">可带单 / 可带对</option>
+              <option value="two-pairs-only">仅带对，禁带单</option>
               <option value="none">禁止四带牌</option>
             </select>
           </div>
-          <SwitchRow
-            label="五花炸"
-            checked={ruleConfig.fiveCardBombEnabled}
-            onChange={(v) => patchRule({ fiveCardBombEnabled: v })}
-          />
+          {hasFifthSuit && (
+            <SwitchRow
+              large={isSetup}
+              label="五花炸"
+              checked={ruleConfig.fiveCardBombEnabled}
+              onChange={(v) => patchRule({ fiveCardBombEnabled: v })}
+            />
+          )}
         </div>
       </div>
 
-      {/* 炸弹阶梯 & 王炸边界 */}
-      <div
-        style={{
-          padding: 10,
-          borderRadius: 12,
-          background: 'rgba(201, 74, 74, 0.06)',
-          border: '1px solid rgba(201, 74, 74, 0.2)',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 7,
-        }}
-      >
-        <div style={{ fontSize: 11, fontWeight: 600, color: '#f3b7b7' }}>炸弹阶梯与多王硬边界</div>
-        <div style={{ fontSize: 10, color: 'var(--text-muted)' }}>
-          注：同色双王永远为普通对子；三张杂色王（如2大+1小）绝不算王炸。
-        </div>
-        <select
-          className="lab-select"
-          value={ruleConfig.bombOrder}
-          onChange={(e) => patchRule({ bombOrder: e.target.value as BombOrderPreset })}
-        >
-          <option value="five>tri-joker>dual-joker>four">五花 &gt; 三色王 &gt; 双色王 &gt; 四炸</option>
-          <option value="tri-joker>five>dual-joker>four">三色王 &gt; 五花 &gt; 双色王 &gt; 四炸</option>
-          <option value="five>four>tri-joker>dual-joker">五花 &gt; 四炸 &gt; 三色王 &gt; 双色王</option>
-          <option value="dual-joker>four">经典：王炸 &gt; 四炸</option>
-        </select>
+      {/* 炸弹阶梯 & 王炸开关（严格按当前场上实际存在的炸弹动态生成） */}
+      {(() => {
+        const hasFourBomb = ruleConfig.fourAsBomb;
+        const hasFiveBomb = hasFifthSuit && ruleConfig.fiveCardBombEnabled;
+        const hasDualJokerBomb = distinctJokerKinds >= 2;
+        const hasTriJokerBomb = hasThreeDistinctJokers && ruleConfig.triJokerRule === 'all-distinct-only';
+        const dualName =
+          hasThreeDistinctJokers && ruleConfig.dualJokerRule === 'classic-only' ? '大小王炸' : '双王炸';
 
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
-          <div>
-            <div style={{ fontSize: 10, color: 'var(--text-dim)', marginBottom: 3 }}>双色王炸范围</div>
-            <select
-              className="lab-select"
-              value={ruleConfig.dualJokerRule}
-              onChange={(e) => patchRule({ dualJokerRule: e.target.value as DualJokerRule })}
-            >
-              <option value="any-distinct-pair">任意异色双王</option>
-              <option value="classic-only">仅小王 + 大王</option>
-            </select>
-          </div>
-          <div>
-            <div style={{ fontSize: 10, color: 'var(--text-dim)', marginBottom: 3 }}>三色全异色王</div>
-            <select
-              className="lab-select"
-              value={ruleConfig.triJokerRule}
-              onChange={(e) => patchRule({ triJokerRule: e.target.value as TriJokerRule })}
-            >
-              <option value="all-distinct-only">算三色王炸</option>
-              <option value="off">关闭</option>
-            </select>
-          </div>
-        </div>
+        const ladderOptions: { value: BombOrderPreset; label: string }[] = [];
+        if (hasFourBomb && hasFiveBomb && hasDualJokerBomb && hasTriJokerBomb) {
+          ladderOptions.push(
+            { value: 'tri-joker>five>dual-joker>four', label: `三王炸 > 五炸 > ${dualName} > 四炸` },
+            { value: 'five>tri-joker>dual-joker>four', label: `五炸 > 三王炸 > ${dualName} > 四炸` },
+            { value: 'five>four>tri-joker>dual-joker', label: `五炸 > 四炸 > 三王炸 > ${dualName}` }
+          );
+        } else if (!hasFourBomb && hasFiveBomb && hasDualJokerBomb && hasTriJokerBomb) {
+          ladderOptions.push(
+            { value: 'tri-joker>five>dual-joker>four', label: `三王炸 > 五炸 > ${dualName}` },
+            { value: 'five>tri-joker>dual-joker>four', label: `五炸 > 三王炸 > ${dualName}` }
+          );
+        } else if (hasFourBomb && hasFiveBomb && hasDualJokerBomb && !hasTriJokerBomb) {
+          ladderOptions.push(
+            { value: 'five>tri-joker>dual-joker>four', label: `五炸 > ${dualName} > 四炸` },
+            { value: 'five>four>tri-joker>dual-joker', label: `五炸 > 四炸 > ${dualName}` }
+          );
+        }
 
-        <div>
-          <div style={{ fontSize: 10, color: 'var(--text-dim)', marginBottom: 3 }}>四王炸（待斟酌预留）</div>
-          <select
-            className="lab-select"
-            value={ruleConfig.quadJokerRule}
-            onChange={(e) => patchRule({ quadJokerRule: e.target.value as QuadJokerRule })}
+        const fixedSummary = (() => {
+          if (hasFourBomb && !hasFiveBomb && hasDualJokerBomb && hasTriJokerBomb) {
+            return `三王炸 > ${dualName} > 四炸`;
+          }
+          if (!hasFourBomb && hasFiveBomb && hasDualJokerBomb && !hasTriJokerBomb) {
+            return `五炸 > ${dualName}`;
+          }
+          if (hasFourBomb && !hasFiveBomb && hasDualJokerBomb && !hasTriJokerBomb) {
+            return `${dualName} > 四炸`;
+          }
+          if (hasFourBomb && hasFiveBomb && !hasDualJokerBomb && !hasTriJokerBomb) {
+            return '五炸 > 四炸';
+          }
+          if (hasFourBomb) return '仅四炸';
+          if (hasFiveBomb) return '仅五炸';
+          if (hasDualJokerBomb) return hasTriJokerBomb ? `三王炸 > ${dualName}` : `仅${dualName}`;
+          return '当前无可用炸弹';
+        })();
+
+        const effectiveOrder = ladderOptions.some((o) => o.value === ruleConfig.bombOrder)
+          ? ruleConfig.bombOrder
+          : ladderOptions[0]?.value ?? ruleConfig.bombOrder;
+
+        return (
+          <div
+            style={{
+              padding: isSetup ? 13 : 10,
+              borderRadius: 12,
+              background: 'rgba(201, 74, 74, 0.06)',
+              border: '1px solid rgba(201, 74, 74, 0.2)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: isSetup ? 9 : 7,
+            }}
           >
-            <option value="off">关闭</option>
-            <option value="all-distinct">仅全异色 4 王算炸</option>
-            <option value="any-four">任意 4 王算炸</option>
-          </select>
-        </div>
-      </div>
+            <div style={{ fontSize: fs(11, 14), fontWeight: 600, color: '#f3b7b7' }}>炸弹阶梯</div>
+            <div style={{ fontSize: fs(10, 12.5), color: 'var(--text-muted)' }}>
+              {totalJokers >= 3
+                ? '同色双王为普通对子；杂色三王不算炸。'
+                : '同色双王为普通对子。'}
+            </div>
+
+            {ladderOptions.length > 1 ? (
+              <select
+                className="lab-select"
+                value={effectiveOrder}
+                onChange={(e) => patchRule({ bombOrder: e.target.value as BombOrderPreset })}
+              >
+                {ladderOptions.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <div
+                style={{
+                  fontSize: fs(11, 14),
+                  color: 'var(--text-main)',
+                  padding: isSetup ? '9px 12px' : '6px 10px',
+                  borderRadius: 8,
+                  background: 'rgba(255,255,255,0.04)',
+                  border: '1px solid rgba(255,255,255,0.06)',
+                }}
+              >
+                {fixedSummary}
+              </div>
+            )}
+
+            {hasThreeDistinctJokers && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: isSetup ? 8 : 6 }}>
+                <SwitchRow
+                  large={isSetup}
+                  label="三色王炸"
+                  desc="小王 + 大王 + 教皇三张全异色算炸"
+                  checked={ruleConfig.triJokerRule === 'all-distinct-only'}
+                  onChange={(v) => patchRule({ triJokerRule: v ? 'all-distinct-only' : 'off' })}
+                />
+                <SwitchRow
+                  large={isSetup}
+                  label="任意异色双王炸"
+                  desc="关闭则仅小王 + 大王算双王炸"
+                  checked={ruleConfig.dualJokerRule === 'any-distinct-pair'}
+                  onChange={(v) => patchRule({ dualJokerRule: v ? 'any-distinct-pair' : 'classic-only' })}
+                />
+              </div>
+            )}
+
+            {totalJokers >= 4 && (
+              <div>
+                <div style={{ fontSize: fs(10, 12.5), color: 'var(--text-dim)', marginBottom: 4 }}>四王炸</div>
+                <select
+                  className="lab-select"
+                  value={ruleConfig.quadJokerRule}
+                  onChange={(e) => patchRule({ quadJokerRule: e.target.value as QuadJokerRule })}
+                >
+                  <option value="off">关闭</option>
+                  <option value="all-distinct">仅全异色4王算炸</option>
+                  <option value="any-four">任意4王算炸</option>
+                </select>
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* 流程选项 */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
         <SwitchRow
+          large={isSetup}
           label="启用抢地主流程"
           desc="关闭则叫地主后直接开局"
           checked={ruleConfig.allowGrabLandlord}
@@ -698,23 +786,39 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
     onChangeMatchSettings({ ...matchSettings, ...patch });
   };
 
+  const streakCfg = normalizeWinStreakConfig(matchSettings.winStreak);
+  const streakTotalMax = Number((streakCfg.tier1Multiplier * streakCfg.tier2Multiplier).toFixed(2));
+  const isStreakDefault =
+    streakCfg.enabled === DEFAULT_WIN_STREAK_CONFIG.enabled &&
+    streakCfg.tier1Threshold === DEFAULT_WIN_STREAK_CONFIG.tier1Threshold &&
+    streakCfg.tier1Multiplier === DEFAULT_WIN_STREAK_CONFIG.tier1Multiplier &&
+    streakCfg.tier2Threshold === DEFAULT_WIN_STREAK_CONFIG.tier2Threshold &&
+    streakCfg.tier2Multiplier === DEFAULT_WIN_STREAK_CONFIG.tier2Multiplier;
+
+  const patchWinStreak = (patch: Partial<WinStreakConfig>) => {
+    if (rulesReadOnly) return;
+    patchSettings({
+      winStreak: normalizeWinStreakConfig({ ...streakCfg, ...patch }),
+    });
+  };
+
   const globalSettingsSection = (
     <div
       style={{
-        padding: 12,
+        padding: isSetup ? 16 : 12,
         borderRadius: 14,
         background: 'rgba(255,255,255,0.035)',
         border: '1px solid var(--accent-border)',
         display: 'flex',
         flexDirection: 'column',
-        gap: 10,
+        gap: isSetup ? 13 : 10,
       }}
     >
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600, color: 'var(--accent)' }}>
-          <Clock size={14} /> 全局设置与积分
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: fs(13, 17), fontWeight: 700, color: 'var(--accent)' }}>
+          <Clock size={fs(14, 17)} /> 全局
         </span>
-        <span style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
+        <span style={{ fontSize: fs(10, 13), color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
           {matchSettings.mode === 'free'
             ? '自由模式（无积分/无限时）'
             : `定局 第 ${Math.min(seriesRoundIndex, matchSettings.seriesLength)}/${matchSettings.seriesLength} 局`}
@@ -722,9 +826,9 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
       </div>
 
       {/* 模式与局数 */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-        <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>模式与局数（单机与联机统一）</div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <div style={{ fontSize: fs(11, 13.5), color: 'var(--text-muted)' }}>模式与局数（单机与联机统一）</div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: isSetup ? 8 : 5 }}>
           <button
             type="button"
             disabled={rulesReadOnly}
@@ -754,13 +858,40 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
         </div>
       </div>
 
-      {/* 打牌倒计时 */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+      {/* 人机智能档位 */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>打牌时间倒计时</span>
-          <span style={{ fontSize: 10, color: 'var(--text-dim)' }}>地主首手自动 +5s</span>
+          <span style={{ fontSize: fs(11, 13.5), color: 'var(--text-muted)' }}>人机智能</span>
+          <span style={{ fontSize: fs(10, 12.5), color: 'var(--text-dim)' }}>
+            {matchSettings.aiLevel === 'master' ? '蒙特卡洛平行世界推演' : '记牌器 + 配合启发式'}
+          </span>
         </div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: isSetup ? 8 : 6 }}>
+          {([
+            { id: 'advanced', label: '休闲' },
+            { id: 'master', label: '进阶' },
+          ] as { id: AiLevel; label: string }[]).map((lv) => (
+            <button
+              key={lv.id}
+              type="button"
+              disabled={rulesReadOnly}
+              className={`lab-chip ${(matchSettings.aiLevel ?? 'advanced') === lv.id ? 'active' : ''}`}
+              style={{ justifyContent: 'center', padding: isSetup ? '8px 12px' : '6px 10px', fontSize: fs(12, 14.5) }}
+              onClick={() => patchSettings({ aiLevel: lv.id })}
+            >
+              {lv.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* 打牌倒计时 */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <span style={{ fontSize: fs(11, 13.5), color: 'var(--text-muted)' }}>打牌时间倒计时</span>
+          <span style={{ fontSize: fs(10, 12.5), color: 'var(--text-dim)' }}>地主首手自动 +5s</span>
+        </div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: isSetup ? 8 : 5 }}>
           {([0, 15, 20, 30, 45] as TurnTimerSeconds[]).map((sec) => (
             <button
               key={sec}
@@ -777,9 +908,9 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
       </div>
 
       {/* 基数 & 封顶倍数 */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: isSetup ? 10 : 8 }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-          <span style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>积分基数</span>
+          <span style={{ fontSize: fs(10.5, 13), color: 'var(--text-muted)' }}>积分基数</span>
           <select
             className="lab-select"
             disabled={rulesReadOnly}
@@ -792,7 +923,7 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
           </select>
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-          <span style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>封顶倍数</span>
+          <span style={{ fontSize: fs(10.5, 13), color: 'var(--text-muted)' }}>封顶倍数</span>
           <select
             className="lab-select"
             disabled={rulesReadOnly}
@@ -808,45 +939,201 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
         </div>
       </div>
 
-      <div style={{ fontSize: 10, color: 'var(--text-dim)', lineHeight: 1.45 }}>
+      {/* 连胜翻倍机制 */}
+      <div
+        style={{
+          padding: isSetup ? '11px 14px' : '9px 10px',
+          borderRadius: 11,
+          background: streakCfg.enabled ? 'rgba(255, 209, 102, 0.055)' : 'rgba(255,255,255,0.025)',
+          border: `1px solid ${streakCfg.enabled ? 'rgba(255, 209, 102, 0.24)' : 'rgba(255,255,255,0.08)'}`,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: isSetup ? 9 : 7,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <Flame size={fs(13, 16)} color={streakCfg.enabled ? '#ffad42' : 'var(--text-dim)'} />
+            <span style={{ fontSize: fs(11.5, 14), fontWeight: 700, color: 'var(--text-main)' }}>连胜翻倍</span>
+            {streakCfg.enabled && (
+              <span
+                style={{
+                  fontSize: fs(9.5, 11.5),
+                  fontFamily: 'var(--font-mono)',
+                  fontWeight: 700,
+                  padding: '1px 7px',
+                  borderRadius: 999,
+                  background: 'rgba(255, 209, 102, 0.16)',
+                  color: '#ffd166',
+                }}
+              >
+                {streakCfg.tier1Threshold}/{streakCfg.tier2Threshold}连 · ×{streakCfg.tier1Multiplier}/×{streakTotalMax}
+              </span>
+            )}
+          </div>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            {!rulesReadOnly && !isStreakDefault && (
+              <button
+                type="button"
+                className="lab-chip"
+                style={{ padding: isSetup ? '3px 9px' : '2px 7px', fontSize: fs(9.5, 11.5) }}
+                onClick={() => patchSettings({ winStreak: { ...DEFAULT_WIN_STREAK_CONFIG } })}
+                title="恢复默认 3/5 连胜 · ×2/×4"
+              >
+                <RotateCcw size={fs(9.5, 11)} />
+                <span>默认</span>
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={rulesReadOnly}
+              className={`lab-chip ${streakCfg.enabled ? 'active' : ''}`}
+              style={{ padding: isSetup ? '3px 10px' : '2px 8px', fontSize: fs(10, 12) }}
+              onClick={() => patchWinStreak({ enabled: !streakCfg.enabled })}
+            >
+              {streakCfg.enabled ? '已开启' : '已关闭'}
+            </button>
+          </div>
+        </div>
+
+        {streakCfg.enabled && (
+          <>
+            <div style={{ display: 'grid', gridTemplateColumns: isSetup ? '1fr 1fr' : '1fr', gap: isSetup ? 10 : 7 }}>
+              {/* 一档 */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span style={{ fontSize: fs(10, 12.5), color: 'var(--text-muted)', whiteSpace: 'nowrap', minWidth: isSetup ? 34 : 30 }}>
+                  一档
+                </span>
+                <select
+                  className="lab-select"
+                  style={{ flex: 1, minWidth: 0, padding: isSetup ? '5px 8px' : '4px 6px', fontSize: fs(10.5, 12.5) }}
+                  disabled={rulesReadOnly}
+                  value={streakCfg.tier1Threshold}
+                  onChange={(e) => {
+                    const nextT1 = Number(e.target.value) as WinStreakConfig['tier1Threshold'];
+                    patchWinStreak({
+                      tier1Threshold: nextT1,
+                      tier2Threshold: Math.max(nextT1 + 1, streakCfg.tier2Threshold) as WinStreakConfig['tier2Threshold'],
+                    });
+                  }}
+                >
+                  {[2, 3, 4].map((v) => (
+                    <option key={v} value={v}>满 {v} 连胜</option>
+                  ))}
+                </select>
+                <select
+                  className="lab-select"
+                  style={{ width: isSetup ? 82 : 70, padding: isSetup ? '5px 8px' : '4px 6px', fontSize: fs(10.5, 12.5) }}
+                  disabled={rulesReadOnly}
+                  value={streakCfg.tier1Multiplier}
+                  onChange={(e) => patchWinStreak({ tier1Multiplier: Number(e.target.value) as WinStreakMultiplierOption })}
+                >
+                  {[1.5, 2, 3].map((v) => (
+                    <option key={v} value={v}>×{v}</option>
+                  ))}
+                </select>
+              </div>
+
+              {/* 二档 */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span style={{ fontSize: fs(10, 12.5), color: 'var(--text-muted)', whiteSpace: 'nowrap', minWidth: isSetup ? 34 : 30 }}>
+                  二档
+                </span>
+                <select
+                  className="lab-select"
+                  style={{ flex: 1, minWidth: 0, padding: isSetup ? '5px 8px' : '4px 6px', fontSize: fs(10.5, 12.5) }}
+                  disabled={rulesReadOnly}
+                  value={streakCfg.tier2Threshold}
+                  onChange={(e) => patchWinStreak({ tier2Threshold: Number(e.target.value) as WinStreakConfig['tier2Threshold'] })}
+                >
+                  {[3, 4, 5, 6, 7]
+                    .filter((v) => v > streakCfg.tier1Threshold)
+                    .map((v) => (
+                      <option key={v} value={v}>满 {v} 连胜</option>
+                    ))}
+                </select>
+                <select
+                  className="lab-select"
+                  style={{ width: isSetup ? 82 : 70, padding: isSetup ? '5px 8px' : '4px 6px', fontSize: fs(10.5, 12.5) }}
+                  disabled={rulesReadOnly}
+                  value={streakCfg.tier2Multiplier}
+                  onChange={(e) => patchWinStreak({ tier2Multiplier: Number(e.target.value) as WinStreakMultiplierOption })}
+                >
+                  {[1.5, 2, 3].map((v) => (
+                    <option key={v} value={v}>再×{v}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div style={{ fontSize: fs(9.5, 12), color: 'var(--text-dim)', lineHeight: 1.45 }}>
+              先达成 {streakCfg.tier1Threshold} / {streakCfg.tier2Threshold} 连胜，从<strong style={{ color: 'var(--text-muted)' }}>下一局赢球起</strong>生效（最高 ×{streakTotalMax}）；输家仍只扣本局原场分，赢家连胜加分纳入本局封顶倍数截断。
+            </div>
+          </>
+        )}
+      </div>
+
+      <div style={{ fontSize: fs(10, 12.5), color: 'var(--text-dim)', lineHeight: 1.5 }}>
         倍率规则：四炸 / 双王炸 / 春天·反春 <strong style={{ color: 'var(--text-muted)' }}>×2</strong> · 五炸 / 三王炸 <strong style={{ color: 'var(--text-muted)' }}>×3</strong> · 四王炸 <strong style={{ color: 'var(--text-muted)' }}>×4</strong>
       </div>
 
       {/* 当前积分概况 */}
       {matchSettings.mode === 'series' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingTop: 6, borderTop: '1px solid rgba(255,255,255,0.08)' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 8, borderTop: '1px solid rgba(255,255,255,0.08)' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <span style={{ fontSize: 11, color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-              <Trophy size={11} color="#ffd166" /> 当前场积分
+            <span style={{ fontSize: fs(11, 13.5), color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+              <Trophy size={fs(11, 14)} color="#ffd166" /> 当前场积分
             </span>
             {!rulesReadOnly && (
-              <button className="btn-danger" style={{ padding: '2px 8px', fontSize: 10.5 }} onClick={onResetScores}>
-                <Trash2 size={10} /> 清零
+              <button className="btn-danger" style={{ padding: isSetup ? '4px 11px' : '2px 8px', fontSize: fs(10.5, 12.5) }} onClick={onResetScores}>
+                <Trash2 size={fs(10, 12)} /> 清零
               </button>
             )}
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: isSetup ? 8 : 6 }}>
             {gameState.players.map((p, idx) => {
               const sc = sessionScores[idx] ?? 0;
+              const streak = sessionStreaks[idx] ?? 0;
+              const streakMult = getWinStreakMultiplier(streak, streakCfg);
               return (
                 <div
                   key={p.id}
                   style={{
-                    padding: '6px 6px',
+                    padding: isSetup ? '9px 8px' : '6px 6px',
                     borderRadius: 9,
                     background: 'rgba(255,255,255,0.04)',
                     textAlign: 'center',
                   }}
                 >
-                  <div style={{ fontSize: 10, color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  <div style={{ fontSize: fs(10, 12.5), color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                     {p.name.replace(/^.*?·\s*/, '')}
                   </div>
-                  <div style={{ fontFamily: 'var(--font-mono)', fontSize: 13.5, fontWeight: 800, color: sc < 0 ? '#e59f9f' : '#ffd166' }}>
+                  <div style={{ fontFamily: 'var(--font-mono)', fontSize: fs(13.5, 18), fontWeight: 800, color: sc < 0 ? '#e59f9f' : '#ffd166' }}>
                     {sc > 0 ? `+${sc}` : sc}
                   </div>
-                  <div style={{ fontSize: 9.5, color: 'var(--text-dim)', fontFamily: 'var(--font-mono)' }}>
+                  <div style={{ fontSize: fs(9.5, 12), color: 'var(--text-dim)', fontFamily: 'var(--font-mono)' }}>
                     {sessionWins[idx] ?? 0}胜 · {sessionBombs[idx] ?? 0}炸
                   </div>
+                  {streakCfg.enabled && streak >= 2 && (
+                    <div
+                      style={{
+                        marginTop: 3,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 2,
+                        padding: '1px 6px',
+                        borderRadius: 999,
+                        fontSize: fs(9, 11),
+                        fontFamily: 'var(--font-mono)',
+                        fontWeight: 700,
+                        background: streakMult > 1 ? 'rgba(255, 196, 61, 0.2)' : 'rgba(255, 152, 66, 0.14)',
+                        color: streakMult > 1 ? '#ffd166' : '#ffb870',
+                      }}
+                    >
+                      🔥{streak}
+                      {streakMult > 1 ? ` ×${streakMult}` : ''}
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -856,8 +1143,84 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
     </div>
   );
 
+  // 实时计算与经典原版（54张）的差异气泡（复用公共 helper，保证与牌桌右侧词条板一致）
+  const classicDiffs = computeClassicDiffs(deckConfig, ruleConfig);
+
+  const classicDiffBanner = (
+    <div
+      style={{
+        padding: isSetup ? '11px 16px' : '8px 10px',
+        borderRadius: 12,
+        background:
+          classicDiffs.length === 0
+            ? 'rgba(91, 194, 151, 0.09)'
+            : 'linear-gradient(135deg, rgba(216,183,116,0.12), rgba(255,255,255,0.025))',
+        border: `1px solid ${
+          classicDiffs.length === 0
+            ? 'rgba(91, 194, 151, 0.34)'
+            : 'var(--accent-border)'
+        }`,
+        display: 'flex',
+        alignItems: 'center',
+        flexWrap: 'wrap',
+        gap: isSetup ? 8 : 6,
+      }}
+    >
+      <span
+        style={{
+          fontSize: fs(11, 14),
+          fontWeight: 700,
+          color: classicDiffs.length === 0 ? '#9ce8c7' : 'var(--accent)',
+          whiteSpace: 'nowrap',
+          marginRight: 2,
+        }}
+      >
+        {classicDiffs.length === 0 ? '与原版一致' : '改动'}
+      </span>
+      {classicDiffs.length === 0 ? (
+        <span style={{ fontSize: fs(11.5, 14), color: 'var(--text-muted)' }}>
+          当前为标准 54 张经典斗地主，无额外改动
+        </span>
+      ) : (
+        classicDiffs.map((d, idx) => (
+          <span
+            key={idx}
+            style={{
+              fontSize: fs(10.5, 13.5),
+              fontWeight: d.kind === 'neutral' ? 500 : 600,
+              padding: isSetup ? '3px 11px' : '2px 8px',
+              borderRadius: 999,
+              background:
+                d.kind === 'deck'
+                  ? 'rgba(125, 180, 248, 0.18)'
+                  : d.kind === 'accent'
+                  ? 'rgba(246, 195, 125, 0.18)'
+                  : 'transparent',
+              border: `1px solid ${
+                d.kind === 'deck'
+                  ? 'rgba(125, 180, 248, 0.42)'
+                  : d.kind === 'accent'
+                  ? 'rgba(246, 195, 125, 0.42)'
+                  : 'rgba(255, 255, 255, 0.12)'
+              }`,
+              color:
+                d.kind === 'deck'
+                  ? '#bfd9ff'
+                  : d.kind === 'accent'
+                  ? '#f7d598'
+                  : 'var(--text-muted)',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {d.text}
+          </span>
+        ))
+      )}
+    </div>
+  );
+
   const presetBar = (
-    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
+    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: isSetup ? 8 : 6 }}>
       {builtinPresets.map((p) => {
         const isCurrent = p.id === activePresetId;
         const isOverridden = overriddenBuiltinIds.has(p.id);
@@ -871,12 +1234,12 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
             title={`${p.description}${isOverridden ? '（已自定义修订）' : ''}${isCurrent && isActiveDirty ? ' · 有未保存改动' : ''}`}
             onClick={() => onApplyPreset(p.deck, p.rules, p.id)}
           >
-            <Sparkles size={11} />
+            <Sparkles size={fs(11, 13)} />
             <span>
               {p.name}
               {isCurrent && isActiveDirty ? ' •' : isOverridden ? ' *' : ''}
             </span>
-            <span style={{ fontSize: 10, opacity: 0.72, fontFamily: 'var(--font-mono)' }}>{p.badge}</span>
+            <span style={{ fontSize: fs(10, 12), opacity: 0.72, fontFamily: 'var(--font-mono)' }}>{p.badge}</span>
           </button>
         );
       })}
@@ -912,7 +1275,7 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
                 {p.name}
                 {isCurrent && isActiveDirty ? ' •' : ''}
               </span>
-              <span style={{ fontSize: 10, opacity: 0.78, fontFamily: 'var(--font-mono)' }}>{p.badge}</span>
+              <span style={{ fontSize: fs(10, 12), opacity: 0.78, fontFamily: 'var(--font-mono)' }}>{p.badge}</span>
             </button>
             <button
               type="button"
@@ -946,22 +1309,22 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
       {activePreset && isActiveDirty && (
         <button
           className="btn-primary"
-          style={{ padding: '4px 10px', fontSize: 11.5, gap: 4 }}
+          style={{ padding: isSetup ? '6px 13px' : '4px 10px', fontSize: fs(11.5, 13.5), gap: 4 }}
           onClick={() => onUpdatePreset(activePreset.id)}
           title={`用当前参数覆盖更新「${activePreset.name}」`}
         >
-          <RefreshCw size={11} />
+          <RefreshCw size={fs(11, 13)} />
           <span>更新「{activePreset.name}」</span>
         </button>
       )}
       {activePreset && isActiveBuiltinOverridden && (
         <button
           className="lab-chip"
-          style={{ fontSize: 10.5, borderColor: 'rgba(255,255,255,0.2)', color: 'var(--text-muted)' }}
+          style={{ fontSize: fs(10.5, 13), borderColor: 'rgba(255,255,255,0.2)', color: 'var(--text-muted)' }}
           onClick={() => onResetBuiltinPreset(activePreset.id)}
           title={`将「${activePreset.name}」恢复为出厂默认参数`}
         >
-          <RotateCcw size={10} />
+          <RotateCcw size={fs(10, 12)} />
           <span>恢复默认</span>
         </button>
       )}
@@ -971,7 +1334,7 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
           <input
             autoFocus
             className="lab-input"
-            style={{ width: 124, padding: '4px 8px', fontSize: 12 }}
+            style={{ width: isSetup ? 156 : 124, padding: isSetup ? '6px 10px' : '4px 8px', fontSize: fs(12, 14) }}
             placeholder="为当前搭配命名..."
             maxLength={16}
             value={presetName}
@@ -986,23 +1349,23 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
           />
           <button
             className="btn-primary"
-            style={{ padding: '4px 8px', fontSize: 11 }}
+            style={{ padding: isSetup ? '6px 10px' : '4px 8px', fontSize: fs(11, 13) }}
             disabled={!presetName.trim()}
             onClick={submitPreset}
             title="确认保存"
           >
-            <Check size={12} />
+            <Check size={fs(12, 14)} />
           </button>
           <button
             className="btn-glass"
-            style={{ padding: '4px 6px', fontSize: 11 }}
+            style={{ padding: isSetup ? '6px 9px' : '4px 6px', fontSize: fs(11, 13) }}
             onClick={() => {
               setSavingPreset(false);
               setPresetName('');
             }}
             title="取消"
           >
-            <X size={12} />
+            <X size={fs(12, 14)} />
           </button>
         </div>
       ) : (
@@ -1012,22 +1375,20 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
           onClick={() => setSavingPreset(true)}
           title="将当前的纵向牌库 + 横向规则保存为自定义标签"
         >
-          <BookmarkPlus size={12} />
+          <BookmarkPlus size={fs(12, 15)} />
           <span>保存当前搭配</span>
         </button>
       )}
 
-      {customPresets.length > 0 && (
-        <button
-          className="lab-chip"
-          style={{ fontSize: 11, opacity: 0.85 }}
-          onClick={handleCopyPresetsJson}
-          title="复制全部自定义搭配 JSON（可发给别人导入或发给开发者设为默认预设）"
-        >
-          {copiedPresets ? <Check size={11} color="#5bc297" /> : <Copy size={11} />}
-          <span>{copiedPresets ? '已复制' : '导出JSON'}</span>
-        </button>
-      )}
+      <button
+        className="lab-chip"
+        style={{ fontSize: fs(11, 13.5), opacity: 0.92 }}
+        onClick={handleCopyPresetsJson}
+        title="复制全部预设与自定义搭配 JSON（含已修订的 5 套默认预设）"
+      >
+        {copiedPresets ? <Check size={fs(11, 13)} color="#5bc297" /> : <Copy size={fs(11, 13)} />}
+        <span>{copiedPresets ? '已复制' : '导出JSON'}</span>
+      </button>
     </div>
   );
 
@@ -1035,6 +1396,7 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
   if (isSetup) {
     return (
       <div
+        className="setup-lab-modal"
         style={{
           position: 'fixed',
           inset: 0,
@@ -1042,18 +1404,18 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          padding: 20,
+          padding: 18,
           background: 'rgba(6, 12, 12, 0.42)',
           backdropFilter: 'blur(8px)',
         }}
       >
         <div
           style={{
-            width: 'min(980px, 100%)',
-            maxHeight: '90vh',
+            width: 'min(1220px, 96vw)',
+            maxHeight: '94vh',
             display: 'flex',
             flexDirection: 'column',
-            borderRadius: 22,
+            borderRadius: 24,
             background: 'var(--glass-bg-strong)',
             border: '1px solid rgba(255,255,255,0.12)',
             boxShadow: '0 32px 80px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.08)',
@@ -1063,54 +1425,41 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
           {/* 头部：第一行标题 + 右上角大号返回键，第二行完整预设栏 */}
           <div
             style={{
-              padding: '16px 22px 12px',
+              padding: '20px 28px 15px',
               borderBottom: '1px solid rgba(255,255,255,0.08)',
               display: 'flex',
               flexDirection: 'column',
-              gap: 12,
+              gap: 14,
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }}>
+            <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 14 }}>
               <div style={{ minWidth: 0 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                  <span style={{ fontSize: 19, fontWeight: 700, letterSpacing: '0.02em' }}>斗地主改良实验台</span>
-                  <span
-                    style={{
-                      fontSize: 10,
-                      padding: '2px 8px',
-                      borderRadius: 999,
-                      background: 'var(--accent-soft)',
-                      border: '1px solid var(--accent-border)',
-                      color: 'var(--accent)',
-                      fontWeight: 600,
-                    }}
-                  >
-                    STAGE 1 · 纵横二维配置
-                  </span>
+                  <span style={{ fontSize: 27, fontWeight: 800, letterSpacing: '0.03em' }}>斗地主实验台</span>
                 </div>
-                <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>
-                  左侧纵向组合牌库组块（开局锁定），右侧横向勾选规则限制（对局中可随时热切换）
+                <div style={{ fontSize: 14.5, color: 'var(--text-muted)', marginTop: 5 }}>
+                  创新斗地主 · 牌库组块与出牌规则配置（对局中可热切换出牌规则）
                 </div>
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
                 {onReturnToHome && (
                   <button
                     className="btn-glass"
-                    style={{ padding: '8px 16px', fontSize: 13.5, fontWeight: 600 }}
+                    style={{ padding: '10px 20px', fontSize: 15, fontWeight: 600 }}
                     onClick={onReturnToHome}
                     title="返回游戏选区"
                   >
-                    <Home size={15} /> 返回选区
+                    <Home size={17} /> 返回选区
                   </button>
                 )}
                 {canReturnToGame && onReturnToGame && (
                   <button
                     className="btn-glass"
-                    style={{ padding: '8px 16px', fontSize: 13.5, fontWeight: 600, borderColor: 'var(--accent-border)', color: 'var(--accent)' }}
+                    style={{ padding: '10px 20px', fontSize: 15, fontWeight: 600, borderColor: 'var(--accent-border)', color: 'var(--accent)' }}
                     onClick={onReturnToGame}
                     title="返回当前牌桌"
                   >
-                    <X size={16} /> 返回牌桌
+                    <X size={18} /> 返回牌桌
                   </button>
                 )}
               </div>
@@ -1118,33 +1467,34 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
             <div>{presetBar}</div>
           </div>
 
-          {/* 纵横双栏主体 + 全局设置 */}
+          {/* 差异摘要 + 双栏主体 + 全局放最底部 */}
           <div
             style={{
-              padding: '16px 24px',
+              padding: '16px 28px 18px',
               overflowY: 'auto',
               display: 'flex',
               flexDirection: 'column',
               gap: 16,
             }}
           >
-            {globalSettingsSection}
+            {classicDiffBanner}
             <div
               style={{
                 display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))',
-                gap: 22,
+                gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))',
+                gap: 26,
               }}
             >
               {verticalAxis}
               {horizontalAxis}
             </div>
+            {globalSettingsSection}
           </div>
 
           {/* 底部启动栏 */}
           <div
             style={{
-              padding: '14px 24px',
+              padding: '16px 28px',
               borderTop: '1px solid rgba(255,255,255,0.08)',
               display: 'flex',
               alignItems: 'center',
@@ -1154,19 +1504,19 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
               background: 'rgba(0,0,0,0.2)',
             }}
           >
-            <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+            <div style={{ fontSize: 14.5, color: 'var(--text-muted)' }}>
               当前配置：<strong style={{ color: 'var(--accent)' }}>{summary.totalCards} 张</strong> ·{' '}
               {deckConfig.suitCount} 花色{deckConfig.extraFaceCards > 0 ? ` + ${deckConfig.extraFaceCards} 花牌` : ''} · 每人{' '}
               <strong>{summary.activeDeal.handPerPlayer}</strong> 张 / 底牌 <strong>{summary.activeDeal.bottomCards}</strong> 张
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
               {canReturnToGame && onReturnToGame && (
-                <button className="btn-glass" style={{ padding: '10px 20px', fontSize: 13 }} onClick={onReturnToGame}>
+                <button className="btn-glass" style={{ padding: '12px 24px', fontSize: 15 }} onClick={onReturnToGame}>
                   返回当前牌局
                 </button>
               )}
-              <button className="btn-primary" style={{ padding: '10px 28px', fontSize: 14 }} onClick={onStartGame}>
-                <Play size={16} fill="currentColor" /> {canReturnToGame ? '按当前配置重新发牌' : '启动牌桌并开始发牌'}
+              <button className="btn-primary" style={{ padding: '12px 32px', fontSize: 16.5 }} onClick={onStartGame}>
+                <Play size={18} fill="currentColor" /> {canReturnToGame ? '按当前配置重新发牌' : '启动牌桌并开始发牌'}
               </button>
             </div>
           </div>
@@ -1213,21 +1563,23 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
         </button>
       </div>
 
-      {/* 子标签栏 */}
+      {/* 子标签栏（联机模式隐藏「批量跑局」单机调试功能） */}
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(4, 1fr)',
+          gridTemplateColumns: isMultiplayer ? 'repeat(3, 1fr)' : 'repeat(4, 1fr)',
           gap: 4,
           padding: '8px 12px',
           borderBottom: '1px solid rgba(255,255,255,0.07)',
         }}
       >
         {[
-          { id: 'matrix', label: '纵横规则', icon: <SlidersHorizontal size={12} /> },
+          { id: 'matrix', label: '牌库规则', icon: <SlidersHorizontal size={12} /> },
           { id: 'tracker', label: '记牌矩阵', icon: <Layers size={12} /> },
           { id: 'log', label: '出牌日志', icon: <History size={12} /> },
-          { id: 'sim', label: '批量跑局', icon: <BarChart3 size={12} /> },
+          ...(!isMultiplayer
+            ? [{ id: 'sim', label: '批量跑局', icon: <BarChart3 size={12} /> }]
+            : []),
         ].map((t) => (
           <button
             key={t.id}
@@ -1260,11 +1612,17 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
             ) : (
               presetBar
             )}
+            {classicDiffBanner}
+            <div style={{ height: 1, background: 'rgba(255,255,255,0.08)' }} />
+            {horizontalAxis}
+            <div style={{ height: 1, background: 'rgba(255,255,255,0.08)' }} />
+            {verticalAxis}
+            <div style={{ height: 1, background: 'rgba(255,255,255,0.08)' }} />
             {globalSettingsSection}
             {onReturnToHome && (
               <button
                 className="btn-glass"
-                style={{ width: '100%', padding: '7px 12px', fontSize: 12 }}
+                style={{ width: '100%', padding: '8px 12px', fontSize: 12.5, fontWeight: 600 }}
                 onClick={() => {
                   onClose?.();
                   onReturnToHome();
@@ -1273,10 +1631,6 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
                 <Home size={13} /> 返回游戏选区
               </button>
             )}
-            <div style={{ height: 1, background: 'rgba(255,255,255,0.08)' }} />
-            {horizontalAxis}
-            <div style={{ height: 1, background: 'rgba(255,255,255,0.08)' }} />
-            {verticalAxis}
           </>
         )}
 
@@ -1323,7 +1677,7 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
           </div>
         )}
 
-        {subTab === 'sim' && (
+        {!isMultiplayer && subTab === 'sim' && (
           <SimulatorPanel
             deckConfig={deckConfig}
             ruleConfig={ruleConfig}
