@@ -13,6 +13,7 @@ import {
   Lightbulb,
   LogOut,
   Maximize2,
+  Menu,
   Minimize2,
   Music,
   Palette,
@@ -23,6 +24,7 @@ import {
   SkipBack,
   SkipForward,
   SlidersHorizontal,
+  Tag,
   Trash2,
   Trophy,
   Undo2,
@@ -290,6 +292,8 @@ export const GameTable: React.FC<GameTableProps> = ({
   const [toastBanner, setToastBanner] = useState<GameState['lastBanner']>(null);
   const [trackerOpen, setTrackerOpen] = useState(false);
   const [scoreBoardOpen, setScoreBoardOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [termsOpen, setTermsOpen] = useState(false);
   const [podiumDismissed, setPodiumDismissed] = useState(false);
   const [timeLeft, setTimeLeft] = useState<number | null>(null);
   // 结算三段节奏：0 = 展示最后一手 → 1 = 显示胜负横幅 → 2 = 展开比分变化与剩余牌面
@@ -327,14 +331,24 @@ export const GameTable: React.FC<GameTableProps> = ({
   trackerOpenRef.current = trackerOpen;
   const scoreBoardOpenRef = useRef(scoreBoardOpen);
   scoreBoardOpenRef.current = scoreBoardOpen;
+  const menuOpenRef = useRef(menuOpen);
+  menuOpenRef.current = menuOpen;
+  const termsOpenRef = useRef(termsOpen);
+  termsOpenRef.current = termsOpen;
 
   useEffect(() => {
     if (onTrackerOpenRef) {
       onTrackerOpenRef.current = (open: boolean) => {
         if (!open) {
-          const wasOpen = trackerOpenRef.current || scoreBoardOpenRef.current;
+          const wasOpen =
+            trackerOpenRef.current ||
+            scoreBoardOpenRef.current ||
+            menuOpenRef.current ||
+            termsOpenRef.current;
           setTrackerOpen(false);
           setScoreBoardOpen(false);
+          setMenuOpen(false);
+          setTermsOpen(false);
           return wasOpen;
         }
         setTrackerOpen(true);
@@ -756,10 +770,21 @@ export const GameTable: React.FC<GameTableProps> = ({
   ) => {
     const sorted = sortCardsByRank(cards);
     const cardSize: 'xs' | 'sm' = isSettlement && !isCompact ? 'sm' : 'xs';
-    const overlap = cardSize === 'sm' ? -27 : isCompact ? -21 : -20;
+    // 手机横屏结算态强制单行并自适应叠距，绝不折成两行撞到下方自己头像或分数
+    const singleRowMobile = isCompact && isSettlement;
+    const effectiveRowSize = singleRowMobile ? Math.max(1, sorted.length) : rowSize;
+    const maxRowW = Math.max(180, Math.min(265, Math.floor(viewport.w * 0.31)));
+    const overlap =
+      singleRowMobile && sorted.length > 1
+        ? -Math.min(26, Math.max(14, Math.ceil(36 - (maxRowW - 36) / (sorted.length - 1))))
+        : cardSize === 'sm'
+        ? -27
+        : isCompact
+        ? -21
+        : -20;
     const rows: Card[][] = [];
-    for (let i = 0; i < sorted.length; i += rowSize) {
-      rows.push(sorted.slice(i, i + rowSize));
+    for (let i = 0; i < sorted.length; i += effectiveRowSize) {
+      rows.push(sorted.slice(i, i + effectiveRowSize));
     }
     return (
       <div
@@ -1084,13 +1109,14 @@ export const GameTable: React.FC<GameTableProps> = ({
             </div>
           )}
 
-          {/* 动作气泡（固定在头像下方空位，靠外舒展并恢复大号清晰字号） */}
+          {/* 动作气泡：桌面端位于头像下方；手机横屏改至头像内侧（绝不垂下撞到左下自己头像） */}
+          {!isCompact && (
           <div
             style={{
               position: 'absolute',
               top: '100%',
-              [side === 'left' ? 'left' : 'right']: isCompact ? -2 : -14,
-              marginTop: isCompact ? 8 : 14,
+              [side === 'left' ? 'left' : 'right']: -14,
+              marginTop: 14,
               zIndex: 14,
               pointerEvents: 'none',
             }}
@@ -1120,7 +1146,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                       isLandlord={player.isLandlord}
                       isNegative={isNegative}
                       isBidBubble={isBidBubble}
-                      compact={isCompact}
+                      compact={false}
                       side={side}
                     />
                   </motion.div>
@@ -1128,9 +1154,10 @@ export const GameTable: React.FC<GameTableProps> = ({
               })()}
             </AnimatePresence>
           </div>
+          )}
         </div>
 
-        {/* 头像内侧：气泡 / 打出的牌 / 结算余牌与得分 / 明牌 */}
+        {/* 头像内侧：气泡（手机横屏内收至此） / 打出的牌 / 结算余牌与得分 / 明牌 */}
         <div
           style={{
             display: 'flex',
@@ -1140,6 +1167,31 @@ export const GameTable: React.FC<GameTableProps> = ({
             paddingTop: 2,
           }}
         >
+          {isCompact && showBubble && !showSettlementDetails && (() => {
+            const isBidBubble =
+              player.lastAction === '叫地主' ||
+              player.lastAction === '抢地主' ||
+              player.lastAction === '不叫' ||
+              player.lastAction === '不抢';
+            const isNegative =
+              player.lastAction === '不出' ||
+              player.lastAction === '不叫' ||
+              player.lastAction === '不抢';
+            return (
+              <div style={{ pointerEvents: 'none', zIndex: 14, marginTop: 2 }}>
+                <ActionBubble
+                  skinId={bubbleSkinId}
+                  text={player.lastAction ?? ''}
+                  isLandlord={player.isLandlord}
+                  isNegative={isNegative}
+                  isBidBubble={isBidBubble}
+                  compact
+                  preview
+                  side={side}
+                />
+              </div>
+            );
+          })()}
           {/* 结算前两拍保留最后一手与气泡；第 3 拍才展开 +/- 分数与剩余牌 */}
           {showSettlementDetails ? (
             <>
@@ -1374,222 +1426,412 @@ export const GameTable: React.FC<GameTableProps> = ({
           pointerEvents: 'none',
         }}
       >
-        {/* 左侧：实验台（联机客机隐藏）/ 下一局（客机隐藏）/ 退出本局（仅单机显示，联机通过房间管理退出） */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: isCompact ? 4 : 8, pointerEvents: 'auto', flexShrink: 0 }}>
+        {/* 左侧：手机横屏精简为「返回/实验台 + 局数比分小条」；桌面维持完整按钮 */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: isCompact ? 5 : 8, pointerEvents: 'auto', flexShrink: 0 }}>
           {!isGuest && (
             <button
               className="btn-glass"
               style={{
-                padding: isCompact ? '6px 13px' : '9px 22px',
-                fontSize: isCompact ? 13 : 16.5,
+                padding: isCompact ? '4px 10px' : '9px 22px',
+                fontSize: isCompact ? 12 : 16.5,
                 fontWeight: 700,
               }}
               onClick={onOpenSetup}
               title="回到开局配置大厅"
             >
-              实验台
+              {isCompact ? '实验台' : '实验台'}
             </button>
           )}
-          <button
-            className="btn-glass"
-            style={{
-              padding: isCompact ? '4px 7px' : '7px 14px',
-              fontSize: isCompact ? 11.5 : 13.5,
-              fontWeight: 600,
-              borderColor: multiplayerRoomCode ? 'var(--accent-border)' : undefined,
-              color: multiplayerRoomCode ? 'var(--accent)' : undefined,
-            }}
-            onClick={onOpenMultiplayer}
-            title="4 位房间码联机"
-          >
-            <Wifi size={isCompact ? 13 : 15} />
-            {!isCompact && <span>{multiplayerRoomCode ? `房 ${multiplayerRoomCode}` : '联机'}</span>}
-          </button>
-          {!isMultiplayer && (
+          {isCompact && isSeriesMode && (
             <button
-              className="btn-glass"
-              style={{
-                padding: isCompact ? '4px 7px' : '7px 14px',
-                fontSize: isCompact ? 11.5 : 13.5,
-                fontWeight: 600,
-                borderColor: replayControl ? 'var(--accent-border)' : undefined,
-                color: replayControl ? 'var(--accent)' : undefined,
-              }}
-              onClick={onOpenReplayList}
-              title="历史对局与回放"
-            >
-              <History size={isCompact ? 13 : 15} />
-              {!isCompact && <span>回放</span>}
-            </button>
-          )}
-          {isRematch && !replayControl && (
-            <span
+              type="button"
+              onClick={() => setScoreBoardOpen((v) => !v)}
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: 5,
-                padding: isCompact ? '4px 9px' : '7px 14px',
+                gap: 6,
+                padding: '4px 9px',
                 borderRadius: 999,
-                fontSize: isCompact ? 11 : 13,
-                fontWeight: 700,
-                background: 'rgba(216,183,116,0.2)',
                 border: '1px solid var(--accent-border)',
-                color: '#f5d487',
+                background: 'rgba(10, 18, 18, 0.78)',
+                color: 'var(--text-main)',
+                fontSize: 10.5,
+                fontFamily: 'var(--font-mono)',
                 whiteSpace: 'nowrap',
+                cursor: 'pointer',
               }}
-              title={`重打自「${rematchLabel || '历史对局'}」· 允许悔牌与透视明牌，不计定局总分`}
+              title="点击查看本场积分战绩"
             >
-              重打中
-            </span>
-          )}
-          {!replayControl && !isGuest && state.phase !== 'setup' && (
-            <button
-              className="btn-glass"
-              style={{
-                padding: isCompact ? '4px 8px' : '7px 15px',
-                fontSize: isCompact ? 11 : 13.5,
-                fontWeight: 600,
-                borderColor: 'var(--accent-border)',
-                color: 'var(--accent)',
-              }}
-              onClick={onRedeal}
-              title="立即重开 / 快速下一局"
-            >
-              <RotateCcw size={isCompact ? 11 : 14} />
-              <span>下一局</span>
+              <span style={{ color: 'var(--accent)', fontWeight: 700 }}>
+                {Math.min(seriesRoundIndex + (isFinished ? 0 : 1), matchSettings.seriesLength)}/{matchSettings.seriesLength}局
+              </span>
+              <span>基<strong style={{ color: '#ffd166' }}>{state.baseScore}</strong></span>
+              <span>×<strong style={{ color: '#ffd166' }}>{state.multiplier}</strong></span>
+              <span>分<strong style={{ color: 'var(--accent)' }}>{tableStake}</strong></span>
             </button>
           )}
-          {!replayControl && !isMultiplayer && (state.phase === 'bidding' || state.phase === 'playing') && onTogglePause && (
-            <button
-              className={paused ? 'btn-primary' : 'btn-glass'}
-              style={{
-                padding: isCompact ? '4px 10px' : '7px 16px',
-                fontSize: isCompact ? 11 : 13.5,
-                fontWeight: 700,
-                borderColor: paused ? undefined : 'var(--accent-border)',
-                color: paused ? undefined : 'var(--accent)',
-              }}
-              onClick={onTogglePause}
-              title={paused ? '继续当前牌局' : '暂停当前牌局（冻结 AI 与倒计时）'}
-            >
-              {paused ? <Play size={isCompact ? 11 : 14} fill="currentColor" /> : <Pause size={isCompact ? 11 : 14} />}
-              <span>{paused ? '继续' : '暂停'}</span>
-            </button>
-          )}
-          {!replayControl && !isMultiplayer && (state.phase === 'bidding' || state.phase === 'playing') && (
-            <button
-              className="btn-glass"
-              style={{
-                padding: isCompact ? '4px 8px' : '7px 15px',
-                fontSize: isCompact ? 11 : 13.5,
-                fontWeight: 600,
-                borderColor: 'rgba(201, 74, 74, 0.48)',
-                color: '#f7baba',
-                background: 'rgba(201, 74, 74, 0.14)',
-              }}
-              onClick={onAbortGame}
-              title="直接作废本局（不计积分），牌谱记录为暂停"
-            >
-              <LogOut size={isCompact ? 11 : 14} />
-              <span>退出本局</span>
-            </button>
+          {!isCompact && (
+            <>
+              <button
+                className="btn-glass"
+                style={{
+                  padding: '7px 14px',
+                  fontSize: 13.5,
+                  fontWeight: 600,
+                  borderColor: multiplayerRoomCode ? 'var(--accent-border)' : undefined,
+                  color: multiplayerRoomCode ? 'var(--accent)' : undefined,
+                }}
+                onClick={onOpenMultiplayer}
+                title="4 位房间码联机"
+              >
+                <Wifi size={15} />
+                <span>{multiplayerRoomCode ? `房 ${multiplayerRoomCode}` : '联机'}</span>
+              </button>
+              {!isMultiplayer && (
+                <button
+                  className="btn-glass"
+                  style={{
+                    padding: '7px 14px',
+                    fontSize: 13.5,
+                    fontWeight: 600,
+                    borderColor: replayControl ? 'var(--accent-border)' : undefined,
+                    color: replayControl ? 'var(--accent)' : undefined,
+                  }}
+                  onClick={onOpenReplayList}
+                  title="历史对局与回放"
+                >
+                  <History size={15} />
+                  <span>回放</span>
+                </button>
+              )}
+              {isRematch && !replayControl && (
+                <span
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5,
+                    padding: '7px 14px',
+                    borderRadius: 999,
+                    fontSize: 13,
+                    fontWeight: 700,
+                    background: 'rgba(216,183,116,0.2)',
+                    border: '1px solid var(--accent-border)',
+                    color: '#f5d487',
+                    whiteSpace: 'nowrap',
+                  }}
+                  title={`重打自「${rematchLabel || '历史对局'}」· 允许悔牌与透视明牌，不计定局总分`}
+                >
+                  重打中
+                </span>
+              )}
+              {!replayControl && !isGuest && state.phase !== 'setup' && (
+                <button
+                  className="btn-glass"
+                  style={{
+                    padding: '7px 15px',
+                    fontSize: 13.5,
+                    fontWeight: 600,
+                    borderColor: 'var(--accent-border)',
+                    color: 'var(--accent)',
+                  }}
+                  onClick={onRedeal}
+                  title="立即重开 / 快速下一局"
+                >
+                  <RotateCcw size={14} />
+                  <span>下一局</span>
+                </button>
+              )}
+              {!replayControl && !isMultiplayer && (state.phase === 'bidding' || state.phase === 'playing') && onTogglePause && (
+                <button
+                  className={paused ? 'btn-primary' : 'btn-glass'}
+                  style={{
+                    padding: '7px 16px',
+                    fontSize: 13.5,
+                    fontWeight: 700,
+                    borderColor: paused ? undefined : 'var(--accent-border)',
+                    color: paused ? undefined : 'var(--accent)',
+                  }}
+                  onClick={onTogglePause}
+                  title={paused ? '继续当前牌局' : '暂停当前牌局（冻结 AI 与倒计时）'}
+                >
+                  {paused ? <Play size={14} fill="currentColor" /> : <Pause size={14} />}
+                  <span>{paused ? '继续' : '暂停'}</span>
+                </button>
+              )}
+              {!replayControl && !isMultiplayer && (state.phase === 'bidding' || state.phase === 'playing') && (
+                <button
+                  className="btn-glass"
+                  style={{
+                    padding: '7px 15px',
+                    fontSize: 13.5,
+                    fontWeight: 600,
+                    borderColor: 'rgba(201, 74, 74, 0.48)',
+                    color: '#f7baba',
+                    background: 'rgba(201, 74, 74, 0.14)',
+                  }}
+                  onClick={onAbortGame}
+                  title="直接作废本局（不计积分），牌谱记录为暂停"
+                >
+                  <LogOut size={14} />
+                  <span>退出本局</span>
+                </button>
+              )}
+            </>
           )}
         </div>
 
-        {/* 右侧控制按钮 */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: isCompact ? 3.5 : 7, pointerEvents: 'auto', flexShrink: 0 }}>
+        {/* 右侧控制按钮：手机横屏精简为「记牌器 + 外观 + 菜单」，其余全部收进弹出菜单 */}
+        <div style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: isCompact ? 5 : 7, pointerEvents: 'auto', flexShrink: 0 }}>
           <button
             className={trackerOpen ? 'btn-primary' : 'btn-glass'}
-            style={{ padding: isCompact ? '4px 6.5px' : '7px 13px', fontSize: isCompact ? 11 : 13.5 }}
-            onClick={() => setTrackerOpen((v) => !v)}
+            style={{ padding: isCompact ? '4px 9px' : '7px 13px', fontSize: isCompact ? 11.5 : 13.5 }}
+            onClick={() => {
+              setMenuOpen(false);
+              setTrackerOpen((v) => !v);
+            }}
             title="实时记牌器"
           >
             <LayoutGrid size={isCompact ? 13 : 15} />
             {!isCompact && <span>记牌器</span>}
           </button>
-          {canReveal && (
-            <button
-              className="btn-glass"
-              style={{ padding: isCompact ? '4px 6.5px' : '7px 13px', fontSize: isCompact ? 11 : 13.5 }}
-              onClick={onToggleReveal}
-              title={replayControl ? '回放透视明牌' : '重打透视明牌'}
-            >
-              {revealHands ? <EyeOff size={isCompact ? 13 : 15} /> : <Eye size={isCompact ? 13 : 15} />}
-              {!isCompact && <span>{revealHands ? '隐藏' : '明牌'}</span>}
-            </button>
-          )}
-          {canUndo && (
-            <button
-              className="btn-glass"
-              style={{ padding: isCompact ? '4px 6.5px' : '7px 12px', fontSize: isCompact ? 11 : 13.5 }}
-              disabled={state.history.length === 0}
-              onClick={onUndo}
-              title={isRematch ? '悔牌（重打模式允许）' : '悔牌（仅自由模式可用）'}
-            >
-              <Undo2 size={isCompact ? 13 : 15} />
-            </button>
-          )}
           <button
             className="btn-glass"
-            style={{ padding: isCompact ? '4px 6.5px' : '7px 13px', fontSize: isCompact ? 11 : 13.5 }}
-            onClick={onOpenAppearance}
+            style={{ padding: isCompact ? '4px 9px' : '7px 13px', fontSize: isCompact ? 11.5 : 13.5 }}
+            onClick={() => {
+              setMenuOpen(false);
+              onOpenAppearance();
+            }}
             title={`外观与设置（当前：${THEME_NAMES[theme]}）`}
           >
             <Palette size={isCompact ? 13 : 15} />
             {!isCompact && <span>外观</span>}
           </button>
-          <button
-            className="btn-glass"
-            style={{
-              padding: isCompact ? '4px 6.5px' : '7px 13px',
-              fontSize: isCompact ? 11 : 13.5,
-              borderColor: (activeTrackLabel && activeTrackLabel !== '无配乐') || musicStyle !== 'off' ? 'var(--accent-border)' : undefined,
-              color: (activeTrackLabel && activeTrackLabel !== '无配乐') || musicStyle !== 'off' ? 'var(--accent)' : undefined,
-            }}
-            onClick={onCycleMusic}
-            title={`背景音乐：${activeTrackLabel ?? MUSIC_STYLE_LABELS[musicStyle]}`}
-          >
-            <Music size={isCompact ? 13 : 15} />
-            {!isCompact && <span>{activeTrackLabel ?? MUSIC_STYLE_LABELS[musicStyle]}</span>}
-          </button>
-          <button
-            className="btn-glass"
-            style={{ padding: isCompact ? '4px 6.5px' : '7px 12px', fontSize: isCompact ? 11 : 13.5 }}
-            onClick={onToggleMute}
-            title="静音开关"
-          >
-            {muted ? <VolumeX size={isCompact ? 13 : 15} /> : <Volume2 size={isCompact ? 13 : 15} />}
-          </button>
-          {!isNativeApp && (
-            <button
-              className="btn-glass"
-              style={{
-                padding: isCompact ? '4px 6.5px' : '7px 12px',
-                fontSize: isCompact ? 11 : 13.5,
-                borderColor: isFullscreen ? 'var(--accent-border)' : undefined,
-                color: isFullscreen ? 'var(--accent)' : undefined,
-              }}
-              onClick={toggleFullscreen}
-              title={isFullscreen ? '退出全屏' : '全屏'}
-            >
-              {isFullscreen ? <Minimize2 size={isCompact ? 13 : 15} /> : <Maximize2 size={isCompact ? 13 : 15} />}
-            </button>
+          {isCompact ? (
+            <>
+              <button
+                className={menuOpen ? 'btn-primary' : 'btn-glass'}
+                style={{ padding: '4px 10px', fontSize: 11.5, fontWeight: 700 }}
+                onClick={() => setMenuOpen((v) => !v)}
+                title="更多功能"
+              >
+                <Menu size={14} />
+                <span>菜单</span>
+              </button>
+              <AnimatePresence>
+                {menuOpen && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -6, scale: 0.96 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: -6, scale: 0.96 }}
+                    transition={{ duration: 0.14 }}
+                    style={{
+                      position: 'absolute',
+                      top: 'calc(100% + 6px)',
+                      right: 0,
+                      width: 176,
+                      padding: 8,
+                      borderRadius: 14,
+                      background: 'rgba(11, 18, 20, 0.96)',
+                      border: '1px solid rgba(255,255,255,0.16)',
+                      boxShadow: '0 16px 40px rgba(0,0,0,0.55)',
+                      display: 'grid',
+                      gridTemplateColumns: '1fr 1fr',
+                      gap: 6,
+                      zIndex: 60,
+                    }}
+                  >
+                    <button
+                      className="btn-glass"
+                      style={{ padding: '6px 8px', fontSize: 11.5, justifyContent: 'center' }}
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onOpenMultiplayer();
+                      }}
+                    >
+                      <Wifi size={12} /> {multiplayerRoomCode ? `房${multiplayerRoomCode}` : '联机'}
+                    </button>
+                    {!isMultiplayer && (
+                      <button
+                        className="btn-glass"
+                        style={{ padding: '6px 8px', fontSize: 11.5, justifyContent: 'center' }}
+                        onClick={() => {
+                          setMenuOpen(false);
+                          onOpenReplayList();
+                        }}
+                      >
+                        <History size={12} /> 回放
+                      </button>
+                    )}
+                    {!replayControl && !isGuest && state.phase !== 'setup' && (
+                      <button
+                        className="btn-glass"
+                        style={{ padding: '6px 8px', fontSize: 11.5, justifyContent: 'center', color: 'var(--accent)', borderColor: 'var(--accent-border)' }}
+                        onClick={() => {
+                          setMenuOpen(false);
+                          onRedeal();
+                        }}
+                      >
+                        <RotateCcw size={12} /> 下一局
+                      </button>
+                    )}
+                    {!replayControl && !isMultiplayer && (state.phase === 'bidding' || state.phase === 'playing') && onTogglePause && (
+                      <button
+                        className={paused ? 'btn-primary' : 'btn-glass'}
+                        style={{ padding: '6px 8px', fontSize: 11.5, justifyContent: 'center' }}
+                        onClick={() => {
+                          setMenuOpen(false);
+                          onTogglePause();
+                        }}
+                      >
+                        {paused ? <Play size={12} fill="currentColor" /> : <Pause size={12} />} {paused ? '继续' : '暂停'}
+                      </button>
+                    )}
+                    <button
+                      className="btn-glass"
+                      style={{ padding: '6px 8px', fontSize: 11.5, justifyContent: 'center' }}
+                      onClick={() => {
+                        onCycleMusic();
+                      }}
+                    >
+                      <Music size={12} /> 换曲
+                    </button>
+                    <button
+                      className="btn-glass"
+                      style={{ padding: '6px 8px', fontSize: 11.5, justifyContent: 'center' }}
+                      onClick={() => {
+                        onToggleMute();
+                      }}
+                    >
+                      {muted ? <VolumeX size={12} /> : <Volume2 size={12} />} {muted ? '已静音' : '声音'}
+                    </button>
+                    {canReveal && (
+                      <button
+                        className="btn-glass"
+                        style={{ padding: '6px 8px', fontSize: 11.5, justifyContent: 'center' }}
+                        onClick={() => {
+                          onToggleReveal();
+                        }}
+                      >
+                        {revealHands ? <EyeOff size={12} /> : <Eye size={12} />} {revealHands ? '隐藏' : '明牌'}
+                      </button>
+                    )}
+                    {canUndo && (
+                      <button
+                        className="btn-glass"
+                        disabled={state.history.length === 0}
+                        style={{ padding: '6px 8px', fontSize: 11.5, justifyContent: 'center' }}
+                        onClick={() => {
+                          setMenuOpen(false);
+                          onUndo();
+                        }}
+                      >
+                        <Undo2 size={12} /> 悔牌
+                      </button>
+                    )}
+                    <button
+                      className="btn-primary"
+                      style={{ padding: '6px 8px', fontSize: 11.5, justifyContent: 'center', gridColumn: '1 / -1' }}
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onOpenDrawer();
+                      }}
+                    >
+                      <SlidersHorizontal size={12} /> 规则面板
+                    </button>
+                    {!replayControl && !isMultiplayer && (state.phase === 'bidding' || state.phase === 'playing') && (
+                      <button
+                        className="btn-danger"
+                        style={{ padding: '6px 8px', fontSize: 11.5, justifyContent: 'center', gridColumn: '1 / -1' }}
+                        onClick={() => {
+                          setMenuOpen(false);
+                          onAbortGame();
+                        }}
+                      >
+                        <LogOut size={12} /> 退出本局
+                      </button>
+                    )}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </>
+          ) : (
+            <>
+              {canReveal && (
+                <button
+                  className="btn-glass"
+                  style={{ padding: '7px 13px', fontSize: 13.5 }}
+                  onClick={onToggleReveal}
+                  title={replayControl ? '回放透视明牌' : '重打透视明牌'}
+                >
+                  {revealHands ? <EyeOff size={15} /> : <Eye size={15} />}
+                  <span>{revealHands ? '隐藏' : '明牌'}</span>
+                </button>
+              )}
+              {canUndo && (
+                <button
+                  className="btn-glass"
+                  style={{ padding: '7px 12px', fontSize: 13.5 }}
+                  disabled={state.history.length === 0}
+                  onClick={onUndo}
+                  title={isRematch ? '悔牌（重打模式允许）' : '悔牌（仅自由模式可用）'}
+                >
+                  <Undo2 size={15} />
+                </button>
+              )}
+              <button
+                className="btn-glass"
+                style={{
+                  padding: '7px 13px',
+                  fontSize: 13.5,
+                  borderColor: (activeTrackLabel && activeTrackLabel !== '无配乐') || musicStyle !== 'off' ? 'var(--accent-border)' : undefined,
+                  color: (activeTrackLabel && activeTrackLabel !== '无配乐') || musicStyle !== 'off' ? 'var(--accent)' : undefined,
+                }}
+                onClick={onCycleMusic}
+                title={`背景音乐：${activeTrackLabel ?? MUSIC_STYLE_LABELS[musicStyle]}`}
+              >
+                <Music size={15} />
+                <span>{activeTrackLabel ?? MUSIC_STYLE_LABELS[musicStyle]}</span>
+              </button>
+              <button
+                className="btn-glass"
+                style={{ padding: '7px 12px', fontSize: 13.5 }}
+                onClick={onToggleMute}
+                title="静音开关"
+              >
+                {muted ? <VolumeX size={15} /> : <Volume2 size={15} />}
+              </button>
+              {!isNativeApp && (
+                <button
+                  className="btn-glass"
+                  style={{
+                    padding: '7px 12px',
+                    fontSize: 13.5,
+                    borderColor: isFullscreen ? 'var(--accent-border)' : undefined,
+                    color: isFullscreen ? 'var(--accent)' : undefined,
+                  }}
+                  onClick={toggleFullscreen}
+                  title={isFullscreen ? '退出全屏' : '全屏'}
+                >
+                  {isFullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+                </button>
+              )}
+              <button
+                className="btn-primary"
+                style={{ padding: '7px 16px', fontSize: 13.5 }}
+                onClick={onOpenDrawer}
+              >
+                <SlidersHorizontal size={14} /> 规则面板
+              </button>
+            </>
           )}
-          <button
-            className="btn-primary"
-            style={{ padding: isCompact ? '4px 9px' : '7px 16px', fontSize: isCompact ? 11 : 13.5 }}
-            onClick={onOpenDrawer}
-          >
-            <SlidersHorizontal size={isCompact ? 12 : 14} /> {isCompact ? '规则' : '规则面板'}
-          </button>
         </div>
       </header>
 
-      {/* 顶部中央：地主底牌居中上提 + 左侧多行圆角矩形计分窗（释放下方出牌空间，绝不遮挡长连对/顺子） */}
+      {/* 顶部中央：地主底牌居中上提 + 桌面左侧多行圆角矩形计分窗（手机端已整合进顶栏，释放空间） */}
       <div
         style={{
           position: 'absolute',
-          top: isCompact ? 36 : 68,
+          top: isCompact ? 38 : 68,
           left: '50%',
           transform: 'translateX(-50%)',
           zIndex: 18,
@@ -1598,8 +1840,8 @@ export const GameTable: React.FC<GameTableProps> = ({
           justifyContent: 'center',
         }}
       >
-        {/* 左侧多行圆角矩形比分窗（仅定局模式显示，不挤占底牌居中位置） */}
-        {isSeriesMode && (
+        {/* 左侧多行圆角矩形比分窗（仅桌面定局模式显示；手机端已移入顶栏避免遮挡上家出牌） */}
+        {isSeriesMode && !isCompact && (
           <button
             type="button"
             onClick={() => setScoreBoardOpen((v) => !v)}
@@ -1895,9 +2137,9 @@ export const GameTable: React.FC<GameTableProps> = ({
         )}
       </AnimatePresence>
 
-      {/* 牌型瞬时横幅（下移到底牌正下方留足间距，外层纯 flex 居中） */}
+      {/* 牌型瞬时横幅（手机横屏仅保留炸弹/春天/胜负等高价值横幅，普通出牌不再额外叠层挤空间） */}
       <AnimatePresence>
-        {toastBanner && (
+        {toastBanner && (!isCompact || toastBanner.tone === 'gold' || toastBanner.tone === 'crimson' || toastBanner.tone === 'emerald') && (
           <div
             style={{
               position: 'fixed',
@@ -2563,13 +2805,13 @@ export const GameTable: React.FC<GameTableProps> = ({
             zIndex: 28,
           }}
         >
-          {/* 无牌可大过上家时的柔和提醒 */}
-          {isMyPlayTurn && canPass && !canBeatLastPlay && (
+          {/* 手机横屏合并为单行短提示，避免与选牌预览上下叠两层 */}
+          {!isCompact && isMyPlayTurn && canPass && !canBeatLastPlay && (
             <div
               style={{
-                fontSize: isCompact ? 10.5 : 13,
+                fontSize: 13,
                 fontWeight: 600,
-                padding: isCompact ? '2px 9px' : '4px 13px',
+                padding: '4px 13px',
                 borderRadius: 999,
                 background: 'rgba(18, 28, 28, 0.72)',
                 border: '1px solid rgba(255, 255, 255, 0.2)',
@@ -2591,7 +2833,7 @@ export const GameTable: React.FC<GameTableProps> = ({
           >
             {/* 仅在选中且非法或有效时，紧凑内联在按钮左侧 */}
             {renderTimerClock()}
-            {preview && (
+            {preview ? (
               <span
                 style={{
                   fontSize: isCompact ? 10 : 13.5,
@@ -2609,6 +2851,26 @@ export const GameTable: React.FC<GameTableProps> = ({
               >
                 {preview.label}
               </span>
+            ) : (
+              isCompact &&
+              isMyPlayTurn &&
+              canPass &&
+              !canBeatLastPlay && (
+                <span
+                  style={{
+                    fontSize: 10.5,
+                    fontWeight: 600,
+                    padding: '2px 8px',
+                    borderRadius: 999,
+                    background: 'rgba(18, 28, 28, 0.72)',
+                    border: '1px solid rgba(255, 255, 255, 0.2)',
+                    color: 'var(--text-muted)',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  无更大牌
+                </span>
+              )
             )}
 
             {selectedIds.size > 0 && (
@@ -2683,13 +2945,15 @@ export const GameTable: React.FC<GameTableProps> = ({
         </div>
       )}
 
-      {/* 左下角：自己的头像（与上家/下家同步加大）+ 结算时得分与大号余牌紧贴头像右侧 */}
+      {/* 左下角：手机横屏紧贴底边齐平手牌（仿 JJ 斗地主）；桌面保持手牌上方 */}
       {state.phase !== 'setup' && (
         <div
           style={{
             position: 'absolute',
-            left: isCompact ? 'max(14px, env(safe-area-inset-left))' : 'clamp(40px, 4vw, 72px)',
-            bottom: isFinished ? (isCompact ? 98 : 228) : handTopFromBottom + (isCompact ? 4 : 10),
+            left: isCompact ? 'max(10px, env(safe-area-inset-left))' : 'clamp(40px, 4vw, 72px)',
+            bottom: isFinished
+              ? isCompact ? 96 : 228
+              : isCompact ? 20 : handTopFromBottom + 10,
             display: 'flex',
             alignItems: isFinished ? 'flex-start' : 'center',
             gap: isCompact ? 8 : 16,
@@ -2697,23 +2961,23 @@ export const GameTable: React.FC<GameTableProps> = ({
             pointerEvents: 'none',
           }}
         >
-          {/* 头像 + 名字 + 累计分（与上家/下家完全统一尺寸与排版） */}
+          {/* 头像 + 名字 + 累计分（手机横屏略收，绝不侵占上方上家空间） */}
           <div
             style={{
               display: 'flex',
               flexDirection: 'column',
               alignItems: 'center',
-              gap: isCompact ? 3 : 5,
-              width: isCompact ? 72 : 98,
+              gap: isCompact ? 2 : 5,
+              width: isCompact ? 60 : 98,
               flexShrink: 0,
             }}
           >
             <div
               style={{
                 position: 'relative',
-                width: isCompact ? 52 : 74,
-                height: isCompact ? 52 : 74,
-                borderRadius: isCompact ? 14 : 18,
+                width: isCompact ? 46 : 74,
+                height: isCompact ? 46 : 74,
+                borderRadius: isCompact ? 12 : 18,
                 overflow: 'visible',
                 boxShadow:
                   isMyBidTurn || isMyPlayTurn
@@ -2800,10 +3064,13 @@ export const GameTable: React.FC<GameTableProps> = ({
             <div
               style={{
                 marginTop: hasVisibleStreakBadge(humanSeat) ? (isCompact ? 7 : 9) : 0,
-                fontSize: isCompact ? 11.5 : 14.5,
+                fontSize: isCompact ? 10.5 : 14.5,
                 fontWeight: 600,
                 color: 'var(--text-main)',
                 whiteSpace: 'nowrap',
+                maxWidth: isCompact ? 62 : 112,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
                 textShadow: '0 1px 4px rgba(0,0,0,0.6)',
               }}
             >
@@ -2854,7 +3121,11 @@ export const GameTable: React.FC<GameTableProps> = ({
                       animate={{ opacity: 1, scale: 1, x: 0 }}
                       exit={{ opacity: 0, scale: 0.9, transition: { duration: 0.1 } }}
                       transition={{ duration: 0.18 }}
-                      style={{ marginLeft: isCompact ? 4 : 14 }}
+                      style={
+                        isCompact
+                          ? { position: 'absolute', left: 0, bottom: 'calc(100% + 8px)', zIndex: 25 }
+                          : { marginLeft: 14 }
+                      }
                     >
                       <ActionBubble
                         skinId={bubbleSkinId}
@@ -2863,6 +3134,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                         isNegative={isNegative}
                         isBidBubble={isBidBubble}
                         compact={isCompact}
+                        preview={isCompact}
                         side="left"
                       />
                     </motion.div>
@@ -2889,7 +3161,7 @@ export const GameTable: React.FC<GameTableProps> = ({
         </div>
       )}
 
-      {/* 右侧无边框轻透「本场词条」（两列排布并下移，避开下家叫地主气泡与右下出牌按钮） */}
+      {/* 右侧「本场词条」：手机横屏改为右侧独立轻量按钮 + 浮层面板（不塞菜单、不被手牌截断）；桌面保持原样 */}
       {!showSettlementDetails &&
         (state.phase === 'bidding' || state.phase === 'playing') &&
         tableTermBadges.length > 0 && (() => {
@@ -2900,38 +3172,116 @@ export const GameTable: React.FC<GameTableProps> = ({
             .filter((b) => b.kind === 'accent')
             .sort((a, b) => b.text.length - a.text.length);
           const pillStyle = (kind: 'deck' | 'accent'): React.CSSProperties => ({
-            fontSize: isCompact ? 10 : 12,
+            fontSize: isCompact ? 11 : 12,
             fontWeight: 600,
-            padding: isCompact ? '2px 7px' : '3px 10px',
+            padding: isCompact ? '3px 9px' : '3px 10px',
             borderRadius: 999,
-            background: kind === 'deck' ? 'rgba(24, 48, 82, 0.84)' : 'rgba(68, 44, 16, 0.86)',
+            background: kind === 'deck' ? 'rgba(24, 48, 82, 0.88)' : 'rgba(68, 44, 16, 0.88)',
             border: `1px solid ${
               kind === 'deck' ? 'rgba(130, 186, 255, 0.64)' : 'rgba(246, 195, 125, 0.66)'
             }`,
             color: kind === 'deck' ? '#dcecff' : '#ffe6b0',
-            backdropFilter: 'blur(8px)',
             boxShadow: '0 3px 10px rgba(0,0,0,0.32)',
             whiteSpace: 'nowrap',
             lineHeight: 1.25,
           });
+          if (isCompact) {
+            return (
+              <div
+                style={{
+                  position: 'absolute',
+                  right: 'max(10px, env(safe-area-inset-right))',
+                  top: '44%',
+                  transform: 'translateY(-50%)',
+                  zIndex: 28,
+                }}
+              >
+                <button
+                  type="button"
+                  className={termsOpen ? 'btn-primary' : 'btn-glass'}
+                  style={{
+                    padding: '5px 10px',
+                    fontSize: 11.5,
+                    fontWeight: 700,
+                    borderColor: termsOpen ? undefined : 'var(--accent-border)',
+                    color: termsOpen ? undefined : 'var(--accent)',
+                    gap: 4,
+                  }}
+                  onClick={() => setTermsOpen((v) => !v)}
+                  title="查看本场词条"
+                >
+                  <Tag size={12} />
+                  <span>词条</span>
+                  <span style={{ fontFamily: 'var(--font-mono)', opacity: 0.88 }}>{tableTermBadges.length}</span>
+                </button>
+                <AnimatePresence>
+                  {termsOpen && (
+                    <motion.div
+                      initial={{ opacity: 0, x: 8, scale: 0.96 }}
+                      animate={{ opacity: 1, x: 0, scale: 1 }}
+                      exit={{ opacity: 0, x: 8, scale: 0.96 }}
+                      transition={{ duration: 0.14 }}
+                      style={{
+                        position: 'absolute',
+                        right: 'calc(100% + 8px)',
+                        top: '50%',
+                        transform: 'translateY(-50%)',
+                        padding: '10px 12px',
+                        borderRadius: 13,
+                        background: 'rgba(11, 18, 20, 0.96)',
+                        border: '1px solid var(--accent-border)',
+                        boxShadow: '0 14px 34px rgba(0,0,0,0.52)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 6,
+                        minWidth: 150,
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 11.5, fontWeight: 700, color: 'var(--accent)' }}>
+                        <span>本场词条</span>
+                        <button
+                          type="button"
+                          onClick={() => setTermsOpen(false)}
+                          style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: 0, display: 'inline-flex' }}
+                        >
+                          <X size={13} />
+                        </button>
+                      </div>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                        {accentTerms.map((b, idx) => (
+                          <span key={`ma-${idx}`} style={pillStyle('accent')}>
+                            {b.text}
+                          </span>
+                        ))}
+                        {deckTerms.map((b, idx) => (
+                          <span key={`md-${idx}`} style={pillStyle('deck')}>
+                            {b.text}
+                          </span>
+                        ))}
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+            );
+          }
           return (
             <div
               style={{
                 position: 'absolute',
-                right: isCompact ? 'max(14px, env(safe-area-inset-right))' : 'clamp(40px, 4vw, 72px)',
-                // 以顶边定位（不再向上 -50% 延伸），确保词条再多也不会撞进下家气泡
-                top: isCompact ? '54%' : '54.5%',
+                right: 'clamp(40px, 4vw, 72px)',
+                top: '54.5%',
                 zIndex: 12,
                 pointerEvents: 'none',
                 display: 'flex',
                 flexDirection: 'column',
                 alignItems: 'flex-end',
-                gap: isCompact ? 3 : 5,
+                gap: 5,
               }}
             >
               <span
                 style={{
-                  fontSize: isCompact ? 9.5 : 11.5,
+                  fontSize: 11.5,
                   fontWeight: 700,
                   letterSpacing: '0.14em',
                   color: 'rgba(248, 244, 236, 0.88)',
@@ -2941,15 +3291,9 @@ export const GameTable: React.FC<GameTableProps> = ({
               >
                 本场词条
               </span>
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'flex-start',
-                  gap: isCompact ? 4 : 5,
-                }}
-              >
+              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 5 }}>
                 {accentTerms.length > 0 && (
-                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: isCompact ? 3 : 4 }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
                     {accentTerms.map((b, idx) => (
                       <span key={`a-${idx}`} style={pillStyle('accent')}>
                         {b.text}
@@ -2958,7 +3302,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                   </div>
                 )}
                 {deckTerms.length > 0 && (
-                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: isCompact ? 3 : 4 }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
                     {deckTerms.map((b, idx) => (
                       <span key={`d-${idx}`} style={pillStyle('deck')}>
                         {b.text}
@@ -2971,7 +3315,7 @@ export const GameTable: React.FC<GameTableProps> = ({
           );
         })()}
 
-      {/* 底部扇形手牌（直接贴底，居中对称，无多余底栏与角落牌数） */}
+      {/* 底部扇形手牌（手机横屏左缘预留左下角头像槽位，绝不互相压叠） */}
       {state.phase !== 'setup' && state.phase !== 'dealing' && !showSettlementDetails && (
         <div
           style={{
@@ -2980,7 +3324,7 @@ export const GameTable: React.FC<GameTableProps> = ({
             right: 0,
             bottom: fanBottomOffset,
             padding: isCompact
-              ? '0 max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left))'
+              ? '0 max(12px, env(safe-area-inset-right)) 0 max(78px, calc(env(safe-area-inset-left) + 70px))'
               : '0 24px',
             zIndex: 20,
             WebkitTapHighlightColor: 'transparent',

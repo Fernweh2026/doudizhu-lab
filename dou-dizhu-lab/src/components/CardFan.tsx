@@ -7,9 +7,9 @@ import { BombGroupFrame } from './BombGroupFrame';
 
 export function computeCardFanMetrics(viewportW: number, viewportH: number, cardCount: number) {
   const isShort = viewportH <= 540;
-  // 放大底部手牌尺寸，并留出充足呼吸空间
+  // 手机横屏略收 ~12%（约 72×102px），腾出更宽敞的出牌/操作区；左缘预留给左下角玩家头像
   const cardW = isShort
-    ? Math.min(82, Math.max(54, Math.floor((viewportH - 166) / 1.42)))
+    ? Math.min(72, Math.max(50, Math.floor((viewportH - 166) / 1.42)))
     : viewportW < 780
     ? 70
     : viewportW >= 1360
@@ -18,14 +18,14 @@ export function computeCardFanMetrics(viewportW: number, viewportH: number, card
     ? 116
     : 102;
   const cardH = Math.round(cardW * 1.42);
-  const maxWidth = Math.min(viewportW - (isShort ? 28 : 64), 1420);
+  const maxWidth = Math.min(viewportW - (isShort ? 102 : 64), 1420);
   const step =
     cardCount > 1
-      ? Math.min(isShort ? 44 : viewportW >= 1360 ? 66 : 58, Math.max(isShort ? 22 : 24, (maxWidth - cardW) / (cardCount - 1)))
+      ? Math.min(isShort ? 42 : viewportW >= 1360 ? 66 : 58, Math.max(isShort ? 22 : 24, (maxWidth - cardW) / (cardCount - 1)))
       : 0;
   const totalWidth = cardCount > 0 ? cardW + (cardCount - 1) * step : 0;
-  const topPad = isShort ? 12 : 18;
-  const selectLift = isShort ? 14 : 20;
+  const topPad = isShort ? 10 : 18;
+  const selectLift = isShort ? 13 : 20;
   const containerH = cardH + topPad + (isShort ? 4 : 8);
   return { isShort, cardW, cardH, step, totalWidth, topPad, selectLift, containerH };
 }

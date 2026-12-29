@@ -1708,7 +1708,7 @@ function renderQinghuaCardBack(_uid: string) {
           objectFit: 'contain',
           objectPosition: 'center center',
           mixBlendMode: 'multiply',
-          transform: 'scale(1.06)',
+          transform: 'scale(0.92)',
           display: 'block',
           pointerEvents: 'none',
         }}
