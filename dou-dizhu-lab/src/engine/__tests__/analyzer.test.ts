@@ -119,4 +119,43 @@ describe('pattern analyzer & joker boundaries', () => {
     expect(analyzePatterns(planeSingle, po).some((p) => p.type === 'airplane_single')).toBe(false);
     expect(analyzePatterns(planePair, po).some((p) => p.type === 'airplane_pair')).toBe(true);
   });
+
+  it('orders main cards before wings for triple, four-attach, and airplane plays', () => {
+    // 3带2：QQQ 带 44（副牌点数更小，也要放在三张后面）
+    const triplePair = analyzePatterns(
+      [c('a4', '4', 1), c('b4', '4', 1), c('aQ', 'Q', 9), c('bQ', 'Q', 9), c('cQ', 'Q', 9)],
+      CLASSIC_RULES
+    ).find((p) => p.type === 'triple_pair')!;
+    expect(triplePair.cards.map((x) => x.rankId)).toEqual(['Q', 'Q', 'Q', '4', '4']);
+
+    // 3带1：JJJ 带 3
+    const tripleSingle = analyzePatterns(
+      [c('a3', '3', 0), c('aJ', 'J', 8), c('bJ', 'J', 8), c('cJ', 'J', 8)],
+      CLASSIC_RULES
+    ).find((p) => p.type === 'triple_single')!;
+    expect(tripleSingle.cards.map((x) => x.rankId)).toEqual(['J', 'J', 'J', '3']);
+
+    // 四带两对：QQQQ 带 33 55
+    const fourTwoPairs = analyzePatterns(
+      [
+        c('a3', '3', 0), c('b3', '3', 0),
+        c('a5', '5', 2), c('b5', '5', 2),
+        c('aQ', 'Q', 9), c('bQ', 'Q', 9), c('cQ', 'Q', 9), c('dQ', 'Q', 9),
+      ],
+      CLASSIC_RULES
+    ).find((p) => p.type === 'four_attach')!;
+    expect(fourTwoPairs.cards.map((x) => x.rankId)).toEqual(['Q', 'Q', 'Q', 'Q', '3', '3', '5', '5']);
+
+    // 飞机带对：JJJ QQQ 带 33 44
+    const planePair = analyzePatterns(
+      [
+        c('a3', '3', 0), c('b3', '3', 0),
+        c('a4', '4', 1), c('b4', '4', 1),
+        c('aJ', 'J', 8), c('bJ', 'J', 8), c('cJ', 'J', 8),
+        c('aQ', 'Q', 9), c('bQ', 'Q', 9), c('cQ', 'Q', 9),
+      ],
+      CLASSIC_RULES
+    ).find((p) => p.type === 'airplane_pair')!;
+    expect(planePair.cards.map((x) => x.rankId)).toEqual(['J', 'J', 'J', 'Q', 'Q', 'Q', '3', '3', '4', '4']);
+  });
 });

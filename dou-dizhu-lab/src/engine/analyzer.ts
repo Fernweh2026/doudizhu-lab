@@ -79,6 +79,24 @@ function getRankLabelByOrder(cards: Card[], order: number): string {
   return cards.find((c) => c.order === order)?.label ?? String(order);
 }
 
+/** 将主牌（三张 / 四张 / 飞机主体）排在最前面，副牌/带牌排在后面（各组内部维持原点数升序） */
+function putMainFirst(cards: Card[], mainOrders: number[], countPerMain: number): Card[] {
+  const needed = new Map<number, number>();
+  for (const o of mainOrders) needed.set(o, countPerMain);
+  const mainCards: Card[] = [];
+  const wings: Card[] = [];
+  for (const c of cards) {
+    const left = needed.get(c.order) ?? 0;
+    if (left > 0) {
+      mainCards.push(c);
+      needed.set(c.order, left - 1);
+    } else {
+      wings.push(c);
+    }
+  }
+  return [...mainCards, ...wings];
+}
+
 /**
  * 识别给定手牌集合在当前 RuleConfig 下的所有合法牌型解释。
  * 不在此处检查炸弹限额或“禁小单收尾”，那些属于出牌上下文校验。
@@ -237,7 +255,7 @@ export function analyzePatterns(rawCards: Card[], rules: RuleConfig): HandPatter
           push({
             type: 'triple_single',
             label: `三带一 · ${getRankLabelByOrder(cards, o)}`,
-            cards,
+            cards: putMainFirst(cards, [o], 3),
             mainOrder: o,
             totalCards: 4,
             isBomb: false,
@@ -268,7 +286,7 @@ export function analyzePatterns(rawCards: Card[], rules: RuleConfig): HandPatter
         push({
           type: 'triple_pair',
           label: `三带对 · ${getRankLabelByOrder(cards, tripleOrder)}`,
-          cards,
+          cards: putMainFirst(cards, [tripleOrder], 3),
           mainOrder: tripleOrder,
           totalCards: 5,
           isBomb: false,
@@ -289,7 +307,7 @@ export function analyzePatterns(rawCards: Card[], rules: RuleConfig): HandPatter
             push({
               type: 'four_attach',
               label: `四带一 · ${getRankLabelByOrder(cards, o)}`,
-              cards,
+              cards: putMainFirst(cards, [o], 4),
               mainOrder: o,
               totalCards: 5,
               isBomb: false,
@@ -359,7 +377,7 @@ export function analyzePatterns(rawCards: Card[], rules: RuleConfig): HandPatter
           push({
             type: 'four_attach',
             label: isPairWing && allowOnePair ? `四带一对 · ${grp[0].label}` : `四带二单 · ${grp[0].label}`,
-            cards,
+            cards: putMainFirst(cards, [o], 4),
             mainOrder: o,
             totalCards: 6,
             isBomb: false,
@@ -376,7 +394,7 @@ export function analyzePatterns(rawCards: Card[], rules: RuleConfig): HandPatter
           push({
             type: 'four_attach',
             label: `四带两对 · ${grp[0].label}`,
-            cards,
+            cards: putMainFirst(cards, [o], 4),
             mainOrder: o,
             totalCards: 8,
             isBomb: false,
@@ -424,7 +442,7 @@ export function analyzePatterns(rawCards: Card[], rules: RuleConfig): HandPatter
         push({
           type: 'airplane_single',
           label: `飞机带单 ${lowLabel}~${highLabel}`,
-          cards,
+          cards: putMainFirst(cards, slice, 3),
           mainOrder: topOrder,
           seqLength: k,
           totalCards: n,
@@ -446,7 +464,7 @@ export function analyzePatterns(rawCards: Card[], rules: RuleConfig): HandPatter
           push({
             type: 'airplane_pair',
             label: `飞机带对 ${lowLabel}~${highLabel}`,
-            cards,
+            cards: putMainFirst(cards, slice, 3),
             mainOrder: topOrder,
             seqLength: k,
             totalCards: n,
