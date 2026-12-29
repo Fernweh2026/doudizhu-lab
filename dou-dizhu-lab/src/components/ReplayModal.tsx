@@ -469,7 +469,7 @@ export const ReplayModal: React.FC<ReplayModalProps> = ({
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        padding: 20,
+        padding: 'max(10px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left))',
         background: 'rgba(6, 12, 12, 0.56)',
         backdropFilter: 'blur(8px)',
       }}
@@ -478,7 +478,7 @@ export const ReplayModal: React.FC<ReplayModalProps> = ({
       <div
         style={{
           width: 'min(940px, 100%)',
-          maxHeight: '86vh',
+          maxHeight: 'min(90vh, 90dvh)',
           display: 'flex',
           flexDirection: 'column',
           borderRadius: 20,

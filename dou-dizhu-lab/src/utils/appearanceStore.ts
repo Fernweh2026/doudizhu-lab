@@ -19,9 +19,21 @@ export interface MediaAssetRecord {
 
 export type MediaAssetSummary = Omit<MediaAssetRecord, 'blob'>;
 
+function cloneDefaultAppearance(): AppearanceSettings {
+  return {
+    bg: { ...DEFAULT_APPEARANCE.bg },
+    audio: {
+      ...DEFAULT_APPEARANCE.audio,
+      playlistIds: DEFAULT_APPEARANCE.audio.playlistIds.slice(),
+    },
+    card: { ...DEFAULT_APPEARANCE.card },
+    profile: { ...DEFAULT_APPEARANCE.profile },
+  };
+}
+
 export function mergeAppearance(partial?: Partial<AppearanceSettings> | null): AppearanceSettings {
   if (!partial || typeof partial !== 'object') {
-    return structuredClone(DEFAULT_APPEARANCE);
+    return cloneDefaultAppearance();
   }
   const rawRing = typeof partial.bg?.ringOpacity === 'number' ? partial.bg.ringOpacity : DEFAULT_APPEARANCE.bg.ringOpacity;
   const clampedRing = Math.min(1, Math.max(0, rawRing));

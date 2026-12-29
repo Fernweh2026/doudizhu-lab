@@ -165,7 +165,9 @@ function computeSettlement(
   }
   const winnerIsLandlord = players[winnerId].isLandlord;
   const playLogs = logs.filter((l) => l.kind === 'play');
-  const landlordPlays = playLogs.filter((l) => l.actorName === landlord.name).length;
+  const landlordPlays = playLogs.filter((l) =>
+    l.actorId !== undefined ? l.actorId === landlord.id : l.actorName === landlord.name
+  ).length;
   const farmerPlays = playLogs.length - landlordPlays;
 
   let springType: 'spring' | 'anti-spring' | null = null;
@@ -398,7 +400,7 @@ export function applyBidAction(
   if (biddingStep === 'call') {
     actor.bidChoice = accept ? 'call' : 'pass';
     actor.lastAction = accept ? '叫地主' : '不叫';
-    logs.push(createLog({ round: 1, kind: 'bid', actorName: actor.name, text: `${actor.name}：${actor.lastAction}` }));
+    logs.push(createLog({ round: 1, kind: 'bid', actorId: playerId, actorName: actor.name, text: `${actor.name}：${actor.lastAction}` }));
 
     if (accept) {
       biddingCaller = playerId;
@@ -524,7 +526,7 @@ export function applyBidAction(
 
   actor.bidChoice = accept ? 'grab' : 'nograb';
   actor.lastAction = accept ? '抢地主' : '不抢';
-  logs.push(createLog({ round: 1, kind: 'bid', actorName: actor.name, text: `${actor.name}：${actor.lastAction}` }));
+  logs.push(createLog({ round: 1, kind: 'bid', actorId: playerId, actorName: actor.name, text: `${actor.name}：${actor.lastAction}` }));
 
   if (accept) {
     biddingCaller = playerId;
@@ -676,6 +678,7 @@ export function applyPlayAction(
     createLog({
       round: nextRound,
       kind: 'play',
+      actorId: playerId,
       actorName: p.name,
       text: `${p.name} 打出 ${check.pattern.label}`,
       patternLabel: check.pattern.label,
@@ -751,7 +754,7 @@ export function applyPlayAction(
         multiplier: settlement.finalMultiplier,
         springType: settlement.springType,
         lastScoreDeltas: settlement.deltas,
-        logs: [...logs, createLog({ round: nextRound, kind: 'win', actorName: winner.name, text: `${winText} · 场分 ${interim.baseScore * settlement.finalMultiplier}` })],
+        logs: [...logs, createLog({ round: nextRound, kind: 'win', actorId: playerId, actorName: winner.name, text: `${winText} · 场分 ${interim.baseScore * settlement.finalMultiplier}` })],
         lastBanner: { id: nextBannerId++, text: winText, tone: winner.isLandlord ? 'gold' : 'emerald' },
       },
     };
@@ -787,6 +790,7 @@ export function applyPassAction(state: GameState, playerId: number, reason?: str
     createLog({
       round: state.round,
       kind: 'pass',
+      actorId: playerId,
       actorName: players[playerId].name,
       text: `${players[playerId].name}：不出`,
       reason,

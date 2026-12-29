@@ -239,7 +239,7 @@ export const App: React.FC = () => {
   const [matchBytes, setMatchBytes] = useState(0);
   const [matchStorage, setMatchStorage] = useState<'disk' | 'indexeddb' | 'local'>('disk');
   const [matchLoading, setMatchLoading] = useState(false);
-  const trackerOpenSetterRef = React.useRef<((open: boolean) => void) | null>(null);
+  const trackerOpenSetterRef = React.useRef<((open: boolean) => boolean) | null>(null);
   const isNativeApp = Capacitor.isNativePlatform();
 
   const [replayRecord, setReplayRecord] = useState<MatchRecord | null>(null);
@@ -266,8 +266,15 @@ export const App: React.FC = () => {
   ]);
   const hostRef = React.useRef<RoomHost | null>(null);
   const guestRef = React.useRef<RoomGuest | null>(null);
+  const pendingBidsRef = React.useRef<Array<{ seat: number; accept: boolean }>>([]);
   const gameStateRef = React.useRef(gameState);
   gameStateRef.current = gameState;
+  const deckConfigRef = React.useRef(deckConfig);
+  deckConfigRef.current = deckConfig;
+  const ruleConfigRef = React.useRef(ruleConfig);
+  ruleConfigRef.current = ruleConfig;
+  const matchSettingsRef = React.useRef(matchSettings);
+  matchSettingsRef.current = matchSettings;
   const multiModeRef = React.useRef(multiMode);
   multiModeRef.current = multiMode;
   const localSeatRef = React.useRef(localSeat);
@@ -301,115 +308,183 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  // 统一执行一条网络同步动作
+  // 统一执行一条网络同步动作（副作用放在 state updater 之外，避免 StrictMode 重复响声或无效响声）
   const applyRemoteAction = useCallback((action: MatchAction) => {
-    setGameState((prev) => {
-      if (action.kind === 'bid') {
-        playBidSound(action.accept);
-        return applyBidAction(prev, action.playerId, action.accept, { withDealingAnim: true });
+    const prev = gameStateRef.current;
+    if (action.kind === 'bid') {
+      if (prev.phase !== 'bidding' && prev.phase !== 'dealing') return;
+      const base = prev.phase === 'dealing' ? { ...prev, phase: 'bidding' as const } : prev;
+      if (base.biddingTurn !== action.playerId) return;
+      const next = applyBidAction(base, action.playerId, action.accept, { withDealingAnim: true });
+      gameStateRef.current = next;
+      setGameState(next);
+      playBidSound(action.accept);
+      return;
+    }
+    if (action.kind === 'play') {
+      const idSet = new Set(action.cardIds);
+      const cards = prev.players[action.playerId].hand.filter((c) => idSet.has(c.id));
+      const res = applyPlayAction(prev, action.playerId, cards, action.reason);
+      if (res.error) return;
+      gameStateRef.current = res.state;
+      setGameState(res.state);
+      const pat = res.state.lastPlay?.pattern;
+      if (pat?.isBomb) {
+        playBombImpact(
+          pat.type === 'five_bomb' ? 'five' : pat.type === 'four_bomb' ? 'four' : 'joker'
+        );
+      } else if (
+        pat?.type === 'straight' ||
+        pat?.type === 'pair_seq' ||
+        pat?.type === 'airplane' ||
+        pat?.type === 'airplane_single' ||
+        pat?.type === 'airplane_pair'
+      ) {
+        playSequenceSound();
+      } else {
+        playCardSnap();
       }
-      if (action.kind === 'play') {
-        const idSet = new Set(action.cardIds);
-        const cards = prev.players[action.playerId].hand.filter((c) => idSet.has(c.id));
-        const res = applyPlayAction(prev, action.playerId, cards, action.reason);
-        if (res.error) return prev;
-        const pat = res.state.lastPlay?.pattern;
-        if (pat?.isBomb) {
-          playBombImpact(
-            pat.type === 'five_bomb' ? 'five' : pat.type === 'four_bomb' ? 'four' : 'joker'
-          );
-        } else if (
-          pat?.type === 'straight' ||
-          pat?.type === 'pair_seq' ||
-          pat?.type === 'airplane' ||
-          pat?.type === 'airplane_single' ||
-          pat?.type === 'airplane_pair'
-        ) {
-          playSequenceSound();
-        } else {
-          playCardSnap();
-        }
-        if (res.state.phase === 'finished') {
-          playChime(
-            res.state.players[res.state.winnerId!].isLandlord ===
-              res.state.players[localSeatRef.current].isLandlord
-          );
-        }
-        return res.state;
+      if (res.state.phase === 'finished') {
+        playChime(
+          res.state.players[res.state.winnerId!].isLandlord ===
+            res.state.players[localSeatRef.current].isLandlord
+        );
       }
-      if (action.kind === 'pass') {
-        playPassSound();
-        return applyPassAction(prev, action.playerId, action.reason).state;
-      }
-      if (action.kind === 'rule') {
-        return updateRulesLive(prev, action.rules);
-      }
-      return prev;
-    });
+      return;
+    }
+    if (action.kind === 'pass') {
+      const res = applyPassAction(prev, action.playerId, action.reason);
+      if (res.error) return;
+      gameStateRef.current = res.state;
+      setGameState(res.state);
+      playPassSound();
+      return;
+    }
+    if (action.kind === 'rule') {
+      const next = updateRulesLive(prev, action.rules);
+      gameStateRef.current = next;
+      setGameState(next);
+    }
   }, []);
 
-  const handleLeaveRoom = useCallback(() => {
-    hostRef.current?.destroy();
+  // 房主发牌动画结束进入叫分时，自动冲刷客机提前发来的 INTENT_BID
+  useEffect(() => {
+    if (multiMode !== 'host' || gameState.phase !== 'bidding' || pendingBidsRef.current.length === 0) return;
+    const queued = pendingBidsRef.current.splice(0);
+    for (const item of queued) {
+      const cur = gameStateRef.current;
+      if (cur.phase === 'bidding' && cur.biddingTurn === item.seat) {
+        const action: MatchAction = { kind: 'bid', playerId: item.seat, accept: item.accept };
+        applyRemoteAction(action);
+        hostRef.current?.broadcast({ type: 'ACTION', action });
+      }
+    }
+  }, [multiMode, gameState.phase, gameState.biddingTurn, applyRemoteAction]);
+
+  const handleLeaveRoom = useCallback((silent = false) => {
+    hostRef.current?.destroy(silent);
     hostRef.current = null;
     guestRef.current?.destroy();
     guestRef.current = null;
+    pendingBidsRef.current = [];
     setMultiMode('idle');
     setRoomCode(null);
     setLocalSeat(0);
     setMultiStatus('');
     setMultiError(false);
+    // 退房后把所有座位恢复为「0 号位真人、1/2 号位 AI」，防止单机桌卡在等不存在的真人
+    setGameState((prev) => ({
+      ...prev,
+      players: prev.players.map((p, idx) => ({
+        ...p,
+        isHuman: idx === 0,
+      })),
+    }));
   }, []);
 
   const handleCreateRoom = useCallback(async () => {
-    handleLeaveRoom();
-    const code = generateRoomCode();
-    const host = new RoomHost(
-      code,
-      playerName.trim() || '房主',
-      (msg: NetMessage) => {
-        const cur = gameStateRef.current;
-        if (msg.type === 'INTENT_BID' && cur.phase === 'bidding' && cur.biddingTurn === msg.seat) {
-          const action: MatchAction = { kind: 'bid', playerId: msg.seat, accept: msg.accept };
-          applyRemoteAction(action);
-          host.broadcast({ type: 'ACTION', action });
-        } else if (msg.type === 'INTENT_PLAY' && cur.phase === 'playing' && cur.currentTurn === msg.seat) {
-          const idSet = new Set(msg.cardIds);
-          const cards = cur.players[msg.seat].hand.filter((c) => idSet.has(c.id));
-          const check = applyPlayAction(cur, msg.seat, cards);
-          if (!check.error) {
-            const action: MatchAction = { kind: 'play', playerId: msg.seat, cardIds: msg.cardIds };
-            applyRemoteAction(action);
-            host.broadcast({ type: 'ACTION', action });
+    handleLeaveRoom(true);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const code = generateRoomCode();
+      const host = new RoomHost(
+        code,
+        playerName.trim() || '房主',
+        (msg: NetMessage) => {
+          const cur = gameStateRef.current;
+          if (msg.type === 'INTENT_BID') {
+            if (cur.phase === 'dealing') {
+              pendingBidsRef.current.push({ seat: msg.seat, accept: msg.accept });
+              return;
+            }
+            if (cur.phase === 'bidding' && cur.biddingTurn === msg.seat) {
+              const action: MatchAction = { kind: 'bid', playerId: msg.seat, accept: msg.accept };
+              applyRemoteAction(action);
+              host.broadcast({ type: 'ACTION', action });
+            }
+          } else if (msg.type === 'INTENT_PLAY' && cur.phase === 'playing' && cur.currentTurn === msg.seat) {
+            const idSet = new Set(msg.cardIds);
+            const cards = cur.players[msg.seat].hand.filter((c) => idSet.has(c.id));
+            const check = applyPlayAction(cur, msg.seat, cards);
+            if (!check.error) {
+              const action: MatchAction = { kind: 'play', playerId: msg.seat, cardIds: msg.cardIds };
+              applyRemoteAction(action);
+              host.broadcast({ type: 'ACTION', action });
+            }
+          } else if (msg.type === 'INTENT_PASS' && cur.phase === 'playing' && cur.currentTurn === msg.seat) {
+            const check = applyPassAction(cur, msg.seat);
+            if (!check.error) {
+              const action: MatchAction = { kind: 'pass', playerId: msg.seat };
+              applyRemoteAction(action);
+              host.broadcast({ type: 'ACTION', action });
+            }
           }
-        } else if (msg.type === 'INTENT_PASS' && cur.phase === 'playing' && cur.currentTurn === msg.seat) {
-          const check = applyPassAction(cur, msg.seat);
-          if (!check.error) {
-            const action: MatchAction = { kind: 'pass', playerId: msg.seat };
-            applyRemoteAction(action);
-            host.broadcast({ type: 'ACTION', action });
-          }
+        },
+        (seats) => setMultiSeats(seats),
+        (status, isErr) => {
+          setMultiStatus(status);
+          setMultiError(Boolean(isErr));
+        },
+        () => ({
+          deckConfig: deckConfigRef.current,
+          ruleConfig: ruleConfigRef.current,
+          matchSettings: matchSettingsRef.current,
+        }),
+        (disconnectedSeat) => {
+          // 客机中途断线：立即转交 AI 托管，防止整桌卡死
+          setGameState((prev) => ({
+            ...prev,
+            players: prev.players.map((p, idx) =>
+              idx === disconnectedSeat ? { ...p, isHuman: false } : p
+            ),
+          }));
         }
-      },
-      (seats) => setMultiSeats(seats),
-      (status, isErr) => {
-        setMultiStatus(status);
-        setMultiError(Boolean(isErr));
+      );
+      hostRef.current = host;
+      setMultiMode('host');
+      setRoomCode(code);
+      setLocalSeat(0);
+      try {
+        await host.start();
+        return;
+      } catch (err) {
+        const errCode = err instanceof Error ? err.message : '';
+        host.destroy(true);
+        hostRef.current = null;
+        if (errCode === 'unavailable-id' && attempt < 2) {
+          continue;
+        }
+        // 保留 peer.on('error') 已写入的 multiStatus / multiError，不再被 handleLeaveRoom 擦除！
+        setMultiMode('idle');
+        setRoomCode(null);
+        setLocalSeat(0);
+        return;
       }
-    );
-    hostRef.current = host;
-    setMultiMode('host');
-    setRoomCode(code);
-    setLocalSeat(0);
-    try {
-      await host.start(deckConfig, ruleConfig);
-    } catch {
-      handleLeaveRoom();
     }
-  }, [playerName, deckConfig, ruleConfig, applyRemoteAction, handleLeaveRoom]);
+  }, [playerName, applyRemoteAction, handleLeaveRoom]);
 
   const handleJoinRoom = useCallback(
     async (code: string) => {
-      handleLeaveRoom();
+      handleLeaveRoom(true);
       const guest = new RoomGuest(
         (msg: NetMessage) => {
           if (msg.type === 'ASSIGN_SEAT') {
@@ -426,6 +501,11 @@ export const App: React.FC = () => {
               });
             }
           } else if (msg.type === 'START_GAME') {
+            setReplayPlaying(false);
+            setReplayRecord(null);
+            setReplayState(null);
+            setRematchSource(null);
+            setPaused(false);
             setDeckConfig(msg.deckConfig);
             setRuleConfig(msg.ruleConfig);
             if (msg.matchSettings) {
@@ -485,8 +565,12 @@ export const App: React.FC = () => {
           } else if (msg.type === 'RULE_UPDATE') {
             setRuleConfig(msg.rules);
             setGameState((prev) => updateRulesLive(prev, msg.rules));
+          } else if (msg.type === 'ROOM_FULL') {
+            handleLeaveRoom(true);
+            setMultiStatus('房间已满（最多 3 人）');
+            setMultiError(true);
           } else if (msg.type === 'HOST_CLOSED') {
-            handleLeaveRoom();
+            handleLeaveRoom(true);
             setMultiStatus('房主已解散或关闭房间');
             setMultiError(true);
           }
@@ -596,6 +680,7 @@ export const App: React.FC = () => {
   }, [gameState, matchSettings.mode, matchSettings.winStreak, replayRecord, rematchSource, refreshMatchList]);
 
   useEffect(() => {
+    if (multiModeRef.current === 'guest') return;
     try {
       window.localStorage.setItem(SCORES_STORAGE_KEY, JSON.stringify(storedScores));
     } catch {
@@ -612,6 +697,7 @@ export const App: React.FC = () => {
   }, [builtinOverrides]);
 
   useEffect(() => {
+    if (multiModeRef.current === 'guest') return;
     try {
       window.localStorage.setItem(MATCH_SETTINGS_KEY, JSON.stringify(matchSettings));
     } catch {
@@ -620,6 +706,7 @@ export const App: React.FC = () => {
   }, [matchSettings]);
 
   const handleResetScores = useCallback(() => {
+    if (multiModeRef.current === 'guest') return;
     setStoredScores(emptyScores());
     if (multiModeRef.current === 'host') {
       hostRef.current?.broadcast({ type: 'SCORE_RESET' });
@@ -652,6 +739,7 @@ export const App: React.FC = () => {
 
   const handleEnterReplay = useCallback(
     (record: MatchRecord) => {
+      if (multiModeRef.current !== 'idle') return;
       setReplayModalOpen(false);
       setShowHome(false);
       setShowSetup(false);
@@ -921,6 +1009,7 @@ export const App: React.FC = () => {
   );
 
   const handleResetBuiltinPreset = useCallback((id: string) => {
+    if (multiModeRef.current === 'guest') return;
     const orig = LAB_PRESETS.find((p) => p.id === id);
     if (!orig) return;
     setBuiltinOverrides((prev) => {
@@ -931,6 +1020,10 @@ export const App: React.FC = () => {
     setDeckConfig(orig.deck);
     setRuleConfig(orig.rules);
     setGameState((prev) => updateRulesLive(prev, orig.rules));
+    if (multiModeRef.current === 'host') {
+      hostRef.current?.broadcastLobby(orig.deck, orig.rules, matchSettingsRef.current);
+      hostRef.current?.broadcast({ type: 'RULE_UPDATE', rules: orig.rules });
+    }
   }, []);
 
   const handleDeleteCustomPreset = useCallback((id: string) => {
@@ -941,6 +1034,9 @@ export const App: React.FC = () => {
   const handleChangeDeck = useCallback((next: DeckConfig) => {
     if (multiModeRef.current === 'guest') return;
     setDeckConfig(next);
+    if (multiModeRef.current === 'host') {
+      hostRef.current?.broadcastLobby(next, ruleConfigRef.current, matchSettingsRef.current);
+    }
   }, []);
 
   const handleChangeRules = useCallback(
@@ -973,6 +1069,7 @@ export const App: React.FC = () => {
 
   const startDealWithScores = useCallback(
     (scoresSnapshot: StoredScores, settingsSnapshot: MatchSettings) => {
+      if (multiModeRef.current === 'guest') return;
       handleExitReplay();
       setRematchSource(null);
       setRevealHands(false);
@@ -1026,6 +1123,7 @@ export const App: React.FC = () => {
   }, [startDealWithScores, storedScores, matchSettings]);
 
   const handleStartNewSeries = useCallback(() => {
+    if (multiModeRef.current === 'guest') return;
     const fresh = emptyScores();
     setStoredScores(fresh);
     if (multiModeRef.current === 'host') {
@@ -1250,8 +1348,8 @@ export const App: React.FC = () => {
         setShowSetup(false);
         return true;
       }
-      if (trackerOpenSetterRef.current) {
-        trackerOpenSetterRef.current(false);
+      if (trackerOpenSetterRef.current && trackerOpenSetterRef.current(false)) {
+        return true;
       }
       return false;
     };

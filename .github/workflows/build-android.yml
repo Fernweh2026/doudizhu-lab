@@ -69,6 +69,15 @@ jobs:
         run: |
           npx cap sync android
 
+      - name: Bump APK versionCode & versionName
+        working-directory: dou-dizhu-lab/android/app
+        run: |
+          SHORT_SHA=$(echo "${GITHUB_SHA}" | cut -c1-7)
+          RUN_NO="${GITHUB_RUN_NUMBER:-1}"
+          sed -i "s/versionCode [0-9]\+/versionCode ${RUN_NO}/" build.gradle
+          sed -i "s/versionName \"[^\"]*\"/versionName \"1.${RUN_NO} (${SHORT_SHA})\"/" build.gradle
+          grep -E "versionCode|versionName" build.gradle
+
       - name: Build Debug APK
         working-directory: dou-dizhu-lab/android
         run: |
@@ -92,8 +101,9 @@ jobs:
           tag_name: latest-apk
           name: 创新斗地主 · 最新安卓横屏离线版 APK
           body: |
+            构建版本：**v1.${{ github.run_number }}**（提交 `${{ github.sha }}`）
             应用名：**创新斗地主**，桌面图标为方案 3「三张扇形扑克（黑桃 / 红桃 / 蓝星）」。
-            100% 离线单机运行，强制横屏、无地址栏全屏沉浸体验，内置 5 套默认预设与 4 位房间码联机。
-            直接下载下方 `chuangxin-doudizhu.apk` 发到安卓手机点击安装即可。
+            100% 离线单机运行，强制横屏、无地址栏全屏沉浸体验，内置 5 套默认预设、外观与气泡皮肤及 4 位房间码联机。
+            直接下载下方 `chuangxin-doudizhu.apk` 安装即可（若之前装过旧版「斗地主改良实验台」或旧测试包，请先卸载再装）。
           files: chuangxin-doudizhu.apk
           make_latest: true

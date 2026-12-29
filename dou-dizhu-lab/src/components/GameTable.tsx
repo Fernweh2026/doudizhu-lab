@@ -118,7 +118,7 @@ export interface GameTableProps {
   sessionStreaks?: number[];
   scoreHistory: ScoreRoundRecord[];
   replayControl?: ReplayControlProps | null;
-  onTrackerOpenRef?: React.MutableRefObject<((open: boolean) => void) | null>;
+  onTrackerOpenRef?: React.MutableRefObject<((open: boolean) => boolean) | null>;
   onResetScores: () => void;
   onStartNewSeries: () => void;
   onReturnToHome: () => void;
@@ -323,11 +323,22 @@ export const GameTable: React.FC<GameTableProps> = ({
     [state.deckConfig, state.ruleConfig]
   );
 
+  const trackerOpenRef = useRef(trackerOpen);
+  trackerOpenRef.current = trackerOpen;
+  const scoreBoardOpenRef = useRef(scoreBoardOpen);
+  scoreBoardOpenRef.current = scoreBoardOpen;
+
   useEffect(() => {
     if (onTrackerOpenRef) {
       onTrackerOpenRef.current = (open: boolean) => {
-        setTrackerOpen(open);
-        if (!open) setScoreBoardOpen(false);
+        if (!open) {
+          const wasOpen = trackerOpenRef.current || scoreBoardOpenRef.current;
+          setTrackerOpen(false);
+          setScoreBoardOpen(false);
+          return wasOpen;
+        }
+        setTrackerOpen(true);
+        return true;
       };
     }
     return () => {
@@ -1053,7 +1064,7 @@ export const GameTable: React.FC<GameTableProps> = ({
               textShadow: '0 1px 4px rgba(0,0,0,0.55)',
             }}
           >
-            {isCompact ? `${side === 'left' ? '上家' : '下家'}` : displayName}
+            {isCompact ? shortName : displayName}
           </div>
 
           {/* 累计总积分（仅定局模式显示，仿 JJ 头像正下方金色数字） */}
@@ -1311,7 +1322,7 @@ export const GameTable: React.FC<GameTableProps> = ({
       className="felt-stage"
     >
       {/* 意境主题牌桌 SVG 背景层（仅在非经典绒面时渲染，零位图负担） */}
-      {!bgImageUrl && <TableBackdrop styleId={tableStyle} motion={tableMotion} opacity={0.78} topInset />}
+      {!bgImageUrl && <TableBackdrop styleId={tableStyle} motion={tableMotion} opacity={0.78} topInset compactTopInset={isCompact} />}
       {/* 自定义背景图片层（仅在外观与设置中导入后渲染） */}
       {bgImageUrl && (
         <div
@@ -2446,13 +2457,15 @@ export const GameTable: React.FC<GameTableProps> = ({
               /* 结算底部大按钮：三键全面放大并上抬，舒展大气 */
               <>
                 {renderTimerClock()}
-                <button
-                  className="btn-glass"
-                  style={{ padding: isCompact ? '10px 20px' : '15px 30px', fontSize: isCompact ? 14 : 18, fontWeight: 600 }}
-                  onClick={onOpenSetup}
-                >
-                  调整配置
-                </button>
+                {!isMultiplayer && (
+                  <button
+                    className="btn-glass"
+                    style={{ padding: isCompact ? '10px 20px' : '15px 30px', fontSize: isCompact ? 14 : 18, fontWeight: 600 }}
+                    onClick={onOpenSetup}
+                  >
+                    调整配置
+                  </button>
+                )}
                 <button
                   className="btn-primary"
                   disabled={isGuest}
@@ -2469,13 +2482,15 @@ export const GameTable: React.FC<GameTableProps> = ({
                   {seriesComplete ? <Trophy size={isCompact ? 18 : 24} /> : <RotateCcw size={isCompact ? 18 : 24} />}
                   <span>{seriesComplete ? '查看总排名' : isGuest ? '等房主开局' : '再来一局'}</span>
                 </button>
-                <button
-                  className="btn-glass"
-                  style={{ padding: isCompact ? '10px 20px' : '15px 30px', fontSize: isCompact ? 14 : 18, fontWeight: 600 }}
-                  onClick={onOpenReplayList}
-                >
-                  <History size={isCompact ? 15 : 19} /> 回放
-                </button>
+                {!isMultiplayer && (
+                  <button
+                    className="btn-glass"
+                    style={{ padding: isCompact ? '10px 20px' : '15px 30px', fontSize: isCompact ? 14 : 18, fontWeight: 600 }}
+                    onClick={onOpenReplayList}
+                  >
+                    <History size={isCompact ? 15 : 19} /> 回放
+                  </button>
+                )}
               </>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: isCompact ? 6 : 10 }}>

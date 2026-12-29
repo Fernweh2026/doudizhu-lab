@@ -177,6 +177,7 @@ export interface LogEntry {
   id: number;
   round: number;
   kind: 'play' | 'pass' | 'bid' | 'rule' | 'system' | 'win';
+  actorId?: number;
   actorName?: string;
   text: string;
   patternLabel?: string;

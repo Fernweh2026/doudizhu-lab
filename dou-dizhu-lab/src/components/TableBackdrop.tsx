@@ -11,6 +11,8 @@ interface TableBackdropProps {
   compact?: boolean;
   /** 牌桌顶栏避让（避免边框与角饰压进顶部工具栏） */
   topInset?: boolean;
+  /** 手机横屏紧凑顶栏避让（收紧至 38px，与素绒桌面及底牌区对齐） */
+  compactTopInset?: boolean;
   /** 卡背微缩模式（隐藏重复外木边/双层内框，避免与卡背自身边框叠加） */
   forCardBack?: boolean;
   /** 覆盖容器类名（如预览缩略图） */
@@ -27,6 +29,7 @@ export const TableBackdrop: React.FC<TableBackdropProps> = ({
   opacity = 1,
   compact = false,
   topInset = false,
+  compactTopInset = false,
   forCardBack = false,
   className,
 }) => {
@@ -252,7 +255,7 @@ export const TableBackdrop: React.FC<TableBackdropProps> = ({
           <div
             style={{
               position: 'absolute',
-              top: compact ? 5 : topInset ? 'clamp(56px, 7.6vh, 66px)' : 'clamp(12px, 2vh, 22px)',
+              top: compact ? 5 : topInset ? (compactTopInset ? 38 : 'clamp(56px, 7.6vh, 66px)') : 'clamp(12px, 2vh, 22px)',
               right: compact ? 5 : 'clamp(10px, 1.2vw, 18px)',
               bottom: compact ? 5 : 'clamp(10px, 1.4vh, 16px)',
               left: compact ? 5 : 'clamp(10px, 1.2vw, 18px)',
@@ -320,7 +323,7 @@ export const TableBackdrop: React.FC<TableBackdropProps> = ({
           <div
             style={{
               position: 'absolute',
-              top: compact ? 5 : topInset ? 'clamp(56px, 7.6vh, 66px)' : 14,
+              top: compact ? 5 : topInset ? (compactTopInset ? 38 : 'clamp(56px, 7.6vh, 66px)') : 14,
               bottom: compact ? 5 : 14,
               left: compact ? 5 : 16,
               right: compact ? 5 : 16,
@@ -602,7 +605,7 @@ export const TableBackdrop: React.FC<TableBackdropProps> = ({
           <div
             style={{
               position: 'absolute',
-              top: compact ? 6 : topInset ? 'clamp(56px, 7.6vh, 66px)' : 'clamp(12px, 2vh, 22px)',
+              top: compact ? 6 : topInset ? (compactTopInset ? 38 : 'clamp(56px, 7.6vh, 66px)') : 'clamp(12px, 2vh, 22px)',
               right: compact ? 6 : 'clamp(10px, 1.2vw, 18px)',
               bottom: compact ? 6 : 'clamp(10px, 1.4vh, 16px)',
               left: compact ? 6 : 'clamp(10px, 1.2vw, 18px)',
@@ -923,7 +926,7 @@ export const TableBackdrop: React.FC<TableBackdropProps> = ({
           <div
             style={{
               position: 'absolute',
-              top: compact ? 5 : topInset ? 'clamp(56px, 7.6vh, 66px)' : 'clamp(12px, 2vh, 22px)',
+              top: compact ? 5 : topInset ? (compactTopInset ? 38 : 'clamp(56px, 7.6vh, 66px)') : 'clamp(12px, 2vh, 22px)',
               right: compact ? 5 : 'clamp(10px, 1.2vw, 18px)',
               bottom: compact ? 5 : 'clamp(10px, 1.4vh, 16px)',
               left: compact ? 5 : 'clamp(10px, 1.2vw, 18px)',

@@ -55,7 +55,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        padding: 16,
+        padding: 'max(10px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left))',
         background: 'rgba(6, 12, 12, 0.58)',
         backdropFilter: 'blur(8px)',
       }}
@@ -64,7 +64,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
       <div
         style={{
           width: 'min(480px, 100%)',
-          maxHeight: '90vh',
+          maxHeight: 'min(92vh, 92dvh)',
           overflowY: 'auto',
           borderRadius: 20,
           background: 'var(--glass-bg-strong)',

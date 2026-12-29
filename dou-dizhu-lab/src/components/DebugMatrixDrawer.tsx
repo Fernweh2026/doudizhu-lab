@@ -1317,7 +1317,7 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
           <span>更新「{activePreset.name}」</span>
         </button>
       )}
-      {activePreset && isActiveBuiltinOverridden && (
+      {activePreset && isActiveBuiltinOverridden && !rulesReadOnly && (
         <button
           className="lab-chip"
           style={{ fontSize: fs(10.5, 13), borderColor: 'rgba(255,255,255,0.2)', color: 'var(--text-muted)' }}
@@ -1515,8 +1515,8 @@ export const DebugMatrixDrawer: React.FC<DebugMatrixDrawerProps> = ({
                   返回当前牌局
                 </button>
               )}
-              <button className="btn-primary" style={{ padding: '12px 32px', fontSize: 16.5 }} onClick={onStartGame}>
-                <Play size={18} fill="currentColor" /> {canReturnToGame ? '按当前配置重新发牌' : '启动牌桌并开始发牌'}
+              <button className="btn-primary" disabled={rulesReadOnly} style={{ padding: '12px 32px', fontSize: 16.5 }} onClick={onStartGame}>
+                <Play size={18} fill="currentColor" /> {rulesReadOnly ? '等待房主开始发牌' : canReturnToGame ? '按当前配置重新发牌' : '启动牌桌并开始发牌'}
               </button>
             </div>
           </div>

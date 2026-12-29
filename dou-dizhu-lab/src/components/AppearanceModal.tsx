@@ -199,7 +199,7 @@ export const AppearanceModal: React.FC<AppearanceModalProps> = ({
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        padding: 18,
+        padding: 'max(10px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left))',
         background: 'rgba(6, 12, 12, 0.56)',
         backdropFilter: 'blur(8px)',
       }}
@@ -208,7 +208,7 @@ export const AppearanceModal: React.FC<AppearanceModalProps> = ({
       <div
         style={{
           width: 'min(980px, 96vw)',
-          maxHeight: '90vh',
+          maxHeight: 'min(92vh, 92dvh)',
           display: 'flex',
           flexDirection: 'column',
           borderRadius: 22,
