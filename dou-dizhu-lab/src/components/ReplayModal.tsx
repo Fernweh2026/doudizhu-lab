@@ -30,6 +30,7 @@ interface ReplayModalProps {
   onSelectReplay: (record: MatchRecord) => void;
   onRematch: (record: MatchRecord) => void;
   onDelete: (id: string) => void;
+  onDeleteAll: () => void;
   onClose: () => void;
 }
 
@@ -122,10 +123,12 @@ export const ReplayModal: React.FC<ReplayModalProps> = ({
   onSelectReplay,
   onRematch,
   onDelete,
+  onDeleteAll,
   onClose,
 }) => {
   const [selectedTag, setSelectedTag] = useState<string>('ALL');
   const [copiedAll, setCopiedAll] = useState(false);
+  const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set());
 
   const toggleCollapse = (id: string) => {
@@ -545,6 +548,38 @@ export const ReplayModal: React.FC<ReplayModalProps> = ({
                 <span>{copiedAll ? '已复制' : '导出JSONL'}</span>
               </button>
             )}
+            {records.length > 0 &&
+              (confirmClearAll ? (
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  <button
+                    className="btn-danger"
+                    style={{ padding: '6px 10px', fontSize: 12 }}
+                    onClick={() => {
+                      setConfirmClearAll(false);
+                      onDeleteAll();
+                    }}
+                    title="彻底清空全部历史记录（不可恢复）"
+                  >
+                    <Trash2 size={13} /> 确认清空({records.length})
+                  </button>
+                  <button
+                    className="btn-glass"
+                    style={{ padding: '6px 9px', fontSize: 12 }}
+                    onClick={() => setConfirmClearAll(false)}
+                  >
+                    取消
+                  </button>
+                </div>
+              ) : (
+                <button
+                  className="btn-danger"
+                  style={{ padding: '6px 10px', fontSize: 12 }}
+                  onClick={() => setConfirmClearAll(true)}
+                  title="一键清空全部历史对局记录"
+                >
+                  <Trash2 size={13} /> 清空全部
+                </button>
+              ))}
             <button className="btn-glass" style={{ padding: '6px 10px', fontSize: 12 }} onClick={onRefresh} title="刷新列表">
               <RefreshCw size={13} />
             </button>

@@ -45,7 +45,7 @@ import {
   loadSkinPresets,
   saveSkinPresets,
 } from './utils/appearanceStore';
-import { deleteMatchRecord, loadMatchRecords, saveMatchRecord } from './utils/matchStore';
+import { clearAllMatchRecords, deleteMatchRecord, loadMatchRecords, saveMatchRecord } from './utils/matchStore';
 import { generateRoomCode, NetMessage, RoomGuest, RoomHost, SeatInfo } from './utils/multiplayer';
 import {
   MusicStyle,
@@ -1661,6 +1661,10 @@ export const App: React.FC = () => {
           onRematch={handleStartRematch}
           onDelete={async (id) => {
             await deleteMatchRecord(id);
+            await refreshMatchList();
+          }}
+          onDeleteAll={async () => {
+            await clearAllMatchRecords();
             await refreshMatchList();
           }}
           onClose={() => setReplayModalOpen(false)}

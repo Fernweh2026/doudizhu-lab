@@ -83,6 +83,22 @@ function matchLogPlugin(): Plugin {
           return;
         }
 
+        if (req.method === 'DELETE' && (req.url === '/' || req.url === '' || !req.url)) {
+          try {
+            ensureDir();
+            const files = fs.readdirSync(logDir).filter((f) => f.endsWith('.jsonl'));
+            for (const f of files) {
+              fs.unlinkSync(path.join(logDir, f));
+            }
+            res.setHeader('Content-Type', 'application/json; charset=utf-8');
+            res.end(JSON.stringify({ ok: true, deletedFiles: files.length }));
+          } catch (err) {
+            res.statusCode = 500;
+            res.end(JSON.stringify({ error: String(err) }));
+          }
+          return;
+        }
+
         if (req.method === 'DELETE' && req.url && req.url.startsWith('/')) {
           const id = decodeURIComponent(req.url.slice(1)).trim();
           if (!id) {

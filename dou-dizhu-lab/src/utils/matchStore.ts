@@ -109,6 +109,22 @@ async function idbDeleteRecord(id: string): Promise<void> {
   });
 }
 
+async function idbClearRecords(): Promise<void> {
+  const db = await openMatchesDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    tx.objectStore(STORE_NAME).clear();
+    tx.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error);
+    };
+  });
+}
+
 /** 一次性把旧 localStorage 里的记录静默迁移到 IndexedDB */
 async function migrateLegacyLocalStorage(): Promise<void> {
   try {
@@ -228,6 +244,29 @@ export async function deleteMatchRecord(id: string): Promise<void> {
     if (!raw) return;
     const list = (JSON.parse(raw) as MatchRecord[]).filter((r) => r.id !== id);
     window.localStorage.setItem(FALLBACK_KEY, JSON.stringify(list));
+  } catch {
+    // ignore
+  }
+}
+
+export async function clearAllMatchRecords(): Promise<void> {
+  if (shouldUseDiskApi()) {
+    try {
+      const res = await fetch('/api/matches', { method: 'DELETE' });
+      if (res.ok) return;
+    } catch {
+      // fall through
+    }
+  }
+
+  try {
+    await idbClearRecords();
+  } catch {
+    // fall through
+  }
+
+  try {
+    window.localStorage.removeItem(FALLBACK_KEY);
   } catch {
     // ignore
   }
